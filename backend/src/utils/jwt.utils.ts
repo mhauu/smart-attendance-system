@@ -10,7 +10,8 @@ export interface JwtPayload {
   id: string;
   email: string;
   role: UserRole;
-  employeeId?: string;
+  teacherId?: string;
+  studentId?: string;
 }
 
 export const generateAccessToken = (payload: JwtPayload): string =>

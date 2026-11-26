@@ -1,166 +1,95 @@
-# HỆ THỐNG QUẢN LÝ CHẤM CÔNG & PHÂN TÍCH NHÂN SỰ
-> **Đồ án Phần Mềm Đại Học (Capstone Project)**  
-> *Hệ thống điểm danh Geofencing GPS chính xác cao, tự động hóa quy trình chấm công và phân tích dữ liệu vận hành doanh nghiệp.*
+# EduIntelligence — University Academic Intelligence System
+
+**Hệ thống Quản lý Điểm danh Sinh viên & Phân tích Cảnh báo Học vụ Thông minh**
+
+EduIntelligence là nền tảng web toàn diện dành cho trường đại học, hỗ trợ Giảng viên điểm danh theo tuần học và ma trận 15 tuần, Phòng Đào tạo giám sát chuyên cần qua Khuôn viên 3D tương tác, tự động phát hiện sớm sinh viên có nguy cơ cấm thi hoặc bỏ học, phân tích nguyên nhân bất thường và kết xuất báo cáo chuẩn Excel/CSV.
 
 ---
 
-## 📌 1. Giới Thiệu Tổng Quan & Ý Tưởng Cốt Lõi
-Hệ thống được thiết kế hướng tới các doanh nghiệp hiện đại với các ưu điểm vượt trội:
-- **KHÔNG sử dụng mã QR**: Loại bỏ hoàn toàn lỗ hổng chia sẻ ảnh chụp QR để chấm công hộ.
-- **Xác thực Geofencing GPS 1 chạm**: Nhân viên chỉ cần nhấn `VÀO CA (GPS)`. Trình duyệt lấy tọa độ thực tế và gửi về máy chủ.
-- **Ràng buộc nghiệp vụ kiểm soát nghiêm ngặt trên Backend (Server-Authoritative)**:
-  - Máy chủ sử dụng **Công thức khoảng cách Haversine** để tính khoảng cách đại vòng cung so với tọa độ văn phòng được phân công.
-  - Tự động từ chối nếu nhân viên đứng ngoài bán kính cho phép (ví dụ: cách văn phòng 235m trong khi quy định tối đa là 100m).
-  - Tự động trừ thời gian nghỉ trưa theo ca (ví dụ: 12:00 - 13:00) để tính thời gian làm việc thực tế trung thực.
-  - Tự động tính số phút đi trễ có xét thời gian ân hạn (Grace Period: 15 phút), giờ về sớm và giờ làm thêm (Overtime).
-- **Quy trình Quản lý Nghỉ phép khép kín**:
-  - Tự động kiểm tra số ngày phép còn lại trong quỹ phép năm trước khi cho phép nộp đơn.
-  - Chặn đơn xin nghỉ trùng khoảng ngày đã xin.
-  - Khi Trưởng phòng phê duyệt đơn, hệ thống tự động trừ quỹ phép và **tự động sinh bản ghi điểm danh trạng thái Nghỉ phép** cho các ngày làm việc tương ứng để nhân viên không bị tính vắng mặt.
-- **Đường ống Phân tích Dữ liệu Vận hành (Data Analytics Pipeline)**:
-  - Tổng hợp tự động các chỉ số KPI: Tỷ lệ chuyên cần %, Tỷ lệ đi trễ %, Thời gian làm việc TB, Tổng giờ tăng ca.
-  - Biểu đồ trực quan Recharts (Đường xu hướng theo ngày, Cột so sánh phòng ban, Tròn phân bổ trạng thái).
-  - Tự động sinh nhận định thông minh (Insights) thuần Việt dựa trên quy luật thực tế.
-  - Xuất báo cáo đa định dạng: **Excel (.xlsx)** và **CSV chuẩn UTF-8 có BOM** (mở trực tiếp trong Excel không bao giờ bị lỗi font tiếng Việt).
+## 1. Tính năng nổi bật
+
+- **Khuôn viên Đại học 3D Tương tác (Interactive 3D Campus Hero)**:
+  - Dựng bằng **Three.js + React Three Fiber + Drei** trên trang Tổng quan của Giảng viên và Phòng Đào tạo.
+  - Hỗ trợ xoay góc nhìn, thu phóng, di chuột xem tên tòa nhà và nhấp trực tiếp vào từng tòa nhà (Giảng đường, Thư viện, Hành chính học vụ, Tòa nhà chính) để điều hướng nhanh tới các phân hệ.
+- **Điểm danh 2 chế độ (Dual-Mode Attendance)**:
+  - **Chế độ Buổi học (Session Mode)**: Điểm danh từng tuần học, hỗ trợ đánh dấu nhanh *Tất cả có mặt*, lọc trạng thái, tìm kiếm sinh viên, nhập ghi chú và lưu hàng loạt (`batch`).
+  - **Chế độ Ma trận 15 tuần (15-Week Matrix)**: Bảng tổng hợp chuyên cần W01–W15 theo chuẩn spreadsheet (cố định tiêu đề tuần và cột sinh viên), hỗ trợ điều hướng bằng phím mũi tên (`↑ ↓ ← →`), nhấn `Enter`/`Space` để mở trình chỉnh sửa từng ô (`single`).
+- **Trung tâm Cảnh báo Học vụ Sớm (Early Warning Engine)**:
+  - Tự động kích hoạt và phân loại ngay trên máy chủ sau mỗi lần lưu điểm danh:
+    - **Nhắc nhở**: Vắng 1 buổi không phép.
+    - **Nguy cơ cao**: Vắng 2 buổi tại mốc giữa kỳ.
+    - **Cấm thi**: Vắng không phép $\ge 20\%$ tổng số buổi (mặc định $\ge 3/15$ buổi), đồng thời tự động cập nhật trạng thái học phần sang `PROHIBITED_EXAM`.
+    - **Nguy cơ bỏ học**: Vắng không phép liên tiếp nhiều tuần.
+- **Phân tích Dữ liệu Học vụ (Academic Analytics)**:
+  - Phát hiện **Môn học có vấn đề**, **Giảng viên & Lớp học bất thường (Midterm Drop-off)**, **Xu thế chuyên cần qua 15 tuần**, và **Tác động của ca học** (sáng/trưa/chiều) bằng biểu đồ **Recharts**.
+- **Xuất Báo cáo Chuẩn Đào tạo**:
+  - Xuất danh sách sinh viên cấm thi ra **Excel (`.xlsx`)** và **CSV (UTF-8 BOM)** hiển thị chuẩn tiếng Việt.
+  - Xuất **Sổ Ma trận Điểm danh 15 tuần** theo từng lớp học phần ra Excel.
+- **Phân quyền 3 vai trò (RBAC)**:
+  - `ADMIN` (Phòng Đào tạo), `TEACHER` (Giảng viên), `STUDENT` (Sinh viên).
 
 ---
 
-## 🛠️ 2. Công Nghệ Sử Dụng (Tech Stack)
+## 2. Công nghệ sử dụng & Lập luận lựa chọn
 
-### Giao diện Người dùng (Frontend)
-- **Framework**: React 18 + Vite + TypeScript (100% Tiếng Việt)
-- **Styling**: Tailwind CSS + Thiết kế semantic badges trực quan
-- **State Management**: Zustand
-- **Routing**: React Router v6 với Role-Based Access Control (RBAC)
-- **Biểu đồ thống kê**: Recharts (LineChart, BarChart, PieChart)
-- **Icons**: Lucide React
-- **Thời gian**: date-fns (hỗ trợ Tiếng Việt)
-- **HTTP Client**: Axios (tự động đính kèm JWT Bearer và điều hướng khi hết hạn phiên)
-
-### Máy chủ Dịch vụ (Backend)
-- **Nền tảng**: Node.js 22 LTS + Express.js + TypeScript
-- **Cơ sở dữ liệu & ORM**: Supabase (PostgreSQL) + Prisma ORM
-- **Mã hóa & Bảo mật**: bcrypt (cost factor 12) + JWT (Access Token & Refresh Token lưu DB)
-- **Xác thực dữ liệu đầu vào**: Zod
-- **Xử lý Báo cáo**: xlsx (SpreadsheetML) + RFC 4180 CSV UTF-8 BOM
-- **Kiểm thử Unit Test**: Vitest (kiểm thử công thức Haversine và logic tính toán thời gian)
+| Tầng | Công nghệ | Lý do lựa chọn |
+| :--- | :--- | :--- |
+| **Frontend Core** | React 18, TypeScript, Vite | Type-safety chặt chẽ, tốc độ HMR và đóng gói nhanh, dễ chia nhỏ chunk (`React.lazy` + `manualChunks`). |
+| **Styling & UI** | Tailwind CSS, Lucide React | Xây dựng Design System **Vibrant & Elegant** nhất quán, tối ưu responsive trên desktop/tablet/mobile. |
+| **3D Visualization** | Three.js, React Three Fiber, Drei | Tạo trải nghiệm khuôn viên 3D tương tác thật trên trình duyệt (WebGL), tích hợp mượt với vòng đời React. |
+| **Charts & State** | Recharts, Zustand, Axios | Recharts tối ưu cho biểu đồ học vụ; Zustand gọn nhẹ quản lý phiên đăng nhập JWT; Axios interceptor tự động gắn token và xử lý HTTP 401. |
+| **Backend API** | Node.js, Express, TypeScript, Zod | Hiệu năng I/O tốt cho thao tác điểm danh hàng loạt; Zod kiểm tra dữ liệu đầu vào chặt chẽ ở tầng route/controller. |
+| **Database & ORM** | PostgreSQL (Supabase), Prisma ORM | Đảm bảo toàn vẹn quan hệ dữ liệu học vụ (Sinh viên – Lớp học phần – Buổi học – Cảnh báo), sinh type tự động và dễ migrate. |
+| **Export & Testing** | SheetJS (`xlsx`), Vitest | Tạo file Excel/CSV trực tiếp trên server; Vitest kiểm thử nhanh logic thuật toán cảnh báo học vụ. |
 
 ---
 
-## 🗄️ 3. Thiết Kế Cơ Sở Dữ Liệu & Hướng Dẫn Supabase
+## 3. Cài đặt và Chạy nhanh (Quick Start)
 
-Hệ thống được thiết kế hoàn toàn tương thích với **Supabase Managed PostgreSQL**:
+### Yêu cầu môi trường
+- Node.js $\ge 18.x$ và npm
+- PostgreSQL (Supabase Cloud hoặc PostgreSQL local)
 
-```mermaid
-erDiagram
-    users ||--o| employees : "sở hữu hồ sơ"
-    users ||--o{ notifications : "nhận"
-    users ||--o{ audit_logs : "ghi nhận thao tác"
-    employees }o--|| departments : "thuộc về"
-    employees }o--|| positions : "đảm nhiệm"
-    employees ||--o{ employee_shifts : "phân công ca"
-    employee_shifts }o--|| shifts : "tham chiếu ca"
-    employees ||--o{ employee_locations : "phân bổ văn phòng"
-    employee_locations }o--|| locations : "tham chiếu tọa độ"
-    employees ||--o{ attendance : "chấm công"
-    attendance }o--|| shifts : "theo ca"
-    attendance }o--|| locations : "tại văn phòng"
-    employees ||--o{ leave_requests : "nộp đơn nghỉ"
-    leave_requests }o--|| leave_types : "loại nghỉ"
-    employees ||--o{ leave_balances : "quỹ phép năm"
-    leave_balances }o--|| leave_types : "cho loại phép"
-```
+### Các bước chạy
 
-### 🚀 Hướng dẫn kết nối Supabase (2 Cách đơn giản):
+1. **Cài đặt dependencies** (tại thư mục gốc):
+   ```bash
+   npm --prefix backend install
+   npm --prefix frontend install
+   ```
+2. **Cấu hình biến môi trường Backend**:
+   Tạo `backend/.env` dựa trên `backend/.env.example` với `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET`.
+3. **Đồng bộ CSDL & Nạp dữ liệu mẫu**:
+   ```bash
+   npm --prefix backend run prisma:generate
+   npm --prefix backend run prisma:push
+   npm --prefix backend run seed
+   ```
+4. **Khởi động Backend & Frontend**:
+   ```bash
+   # Terminal 1 - Backend (http://localhost:5000)
+   npm --prefix backend run dev
 
-#### Cách 1: Chạy trực tiếp file SQL trên Supabase (Khuyên dùng - Nhanh nhất)
-1. Đăng nhập vào trang quản trị Supabase Dashboard (`https://supabase.com/dashboard`).
-2. Vào dự án của bạn $\rightarrow$ Chọn mục **SQL Editor** ở thanh menu bên trái.
-3. Mở file [`supabase_schema.sql`](file:///d:/HK1-NAM4/EMPLOYEE%20ATTENDANCE%20MANAGEMENT%20&%20DATA%20ANALYTICS%20SYSTEM/supabase_schema.sql) trong thư mục gốc dự án, sao chép toàn bộ nội dung và dán vào SQL Editor của Supabase.
-4. Nhấn nút **Run** (Chạy). Toàn bộ bảng, kiểu dữ liệu Enum, khóa chính, khóa ngoại và chỉ mục tối ưu sẽ được khởi tạo hoàn tất chỉ trong 3 giây.
-
-#### Cách 2: Kết nối qua Prisma ORM
-1. Lấy chuỗi kết nối từ Supabase: Vào **Project Settings** $\rightarrow$ **Database** $\rightarrow$ **Connection String**.
-   - Chọn chế độ **URI** (hoặc **Session / Transaction Pooler**).
-2. Cập nhật vào file `.env` ở thư mục `backend/.env` và file `.env` ở thư mục gốc:
-```env
-DATABASE_URL="postgresql://postgres.[PROJECT-REF]:[YOUR-PASSWORD]@aws-0-[REGION].pooler.supabase.com:6543/postgres?pgbouncer=true"
-```
-3. Chạy lệnh đồng bộ Prisma:
-```bash
-cd backend
-npx prisma db push
-```
+   # Terminal 2 - Frontend (http://localhost:5173)
+   npm --prefix frontend run dev
+   ```
 
 ---
 
-## 📍 4. Thuật Toán Geofencing & Công Thức Haversine
+## 4. Tài khoản kiểm thử
 
-Hệ thống **không tin tưởng dữ liệu vị trí do client tự tính**. Thiết bị chỉ gửi `{ latitude, longitude, accuracy }`.
-
-Backend tính toán khoảng cách đại vòng cung trên bề mặt hình cầu Trái Đất theo công thức:
-
-$$\Delta\text{lat} = \text{lat}_2 - \text{lat}_1, \quad \Delta\text{lon} = \text{lon}_2 - \text{lon}_1$$
-$$a = \sin^2\left(\frac{\Delta\text{lat}}{2}\right) + \cos(\text{lat}_1)\cos(\text{lat}_2)\sin^2\left(\frac{\Delta\text{lon}}{2}\right)$$
-$$c = 2 \cdot \text{atan2}\left(\sqrt{a}, \sqrt{1 - a}\right)$$
-$$d = R \cdot c \quad (R = 6,371,000 \text{ mét})$$
-
-- Nếu $d \le \text{bán\_kính\_cho\_phép}$: **Chấp nhận chấm công**.
-- Nếu $d > \text{bán\_kính\_cho\_phép}$: **Từ chối chấm công** và phản hồi chi tiết: *"Vị trí của bạn hiện cách văn phòng d mét (Bán kính cho phép tối đa là R mét)"*.
+| Vai trò | Email | Mật khẩu | Phạm vi truy cập |
+| :--- | :--- | :--- | :--- |
+| **Phòng Đào tạo (`ADMIN`)** | `admin@school.edu.vn` | `Admin@123` | Toàn hệ thống, phân tích toàn trường, xuất báo cáo |
+| **Giảng viên (`TEACHER`)** | `gv.hung@school.edu.vn` | `Teacher@123` | Lớp phụ trách (`IT001.N11`), điểm danh, cảnh báo, báo cáo |
+| **Giảng viên (`TEACHER`)** | `gv.mai@school.edu.vn` | `Teacher@123` | Lớp phụ trách (`IT002.N12`), điểm danh, cảnh báo, báo cáo |
+| **Sinh viên (`STUDENT`)** | `sv.an@school.edu.vn` | `Student@123` | Tiến độ chuyên cần cá nhân (chuyên cần tốt) |
+| **Sinh viên (`STUDENT`)** | `sv.cuong@school.edu.vn` | `Student@123` | Sinh viên đang có cảnh báo mức Nguy cơ cao |
+| **Sinh viên (`STUDENT`)** | `sv.dung@school.edu.vn` | `Student@123` | Sinh viên đã vượt ngưỡng và bị cấm thi |
 
 ---
 
-## 🔐 5. Danh Sách Tài Khoản Kiểm Thử (Demo Accounts)
+## 5. Tài liệu chi tiết
 
-Trên màn hình đăng nhập đã tích hợp sẵn **các nút 1-Click điền nhanh**:
-
-| Vai trò | Email đăng nhập | Mật khẩu | Phạm vi quyền hạn |
-|---|---|---|---|
-| **Quản trị viên (Admin)** | `admin@company.com` | `Admin@123` | Toàn quyền quản trị hệ thống, ca làm, địa điểm, xem audit logs |
-| **Trưởng phòng IT** | `manager.it@company.com` | `Manager@123` | Quản lý nhân sự và xét duyệt đơn phòng Công nghệ Thông tin |
-| **Trưởng phòng Nhân sự** | `manager.hr@company.com` | `Manager@123` | Quản lý nhân sự và xét duyệt đơn phòng Nhân sự & Đào tạo |
-| **Nhân viên 1 (Lê H. Nam)** | `emp001@company.com` | `Employee@123` | Chấm công GPS VP TP.HCM (72 Lê Thánh Tôn, Q.1) |
-| **Nhân viên 4 (Đỗ T. Lan)** | `emp004@company.com` | `Employee@123` | Chấm công GPS CN Đà Nẵng (15 Quang Trung, Hải Châu) |
-
----
-
-## 💻 6. Hướng Dẫn Cài Đặt & Khởi Chạy Dự Án
-
-### Khởi chạy Backend:
-```bash
-cd backend
-npm install
-npx prisma generate
-npm run seed
-npm run dev
-```
-*Backend lắng nghe tại: `http://localhost:5000` (API: `http://localhost:5000/api`).*
-
-### Khởi chạy Frontend:
-```bash
-cd frontend
-npm install
-npm run dev
-```
-*Frontend chạy tại: `http://localhost:5173`.*
-
----
-
-## 🎓 7. Kịch Bản Trình Diễn Báo Cáo Đồ Án (Demo Walkthrough)
-
-1. **Bước 1: Đăng nhập Quản trị viên (`admin@company.com`)**:
-   - Trình bày Bảng điều khiển tổng quan doanh nghiệp: số lượng nhân sự có mặt, đi trễ, vắng mặt, giờ làm trung bình.
-   - Giới thiệu mục **Địa điểm GPS**: xem tọa độ văn phòng TP.HCM (bán kính 150m), Hà Nội, Đà Nẵng.
-   - Giới thiệu mục **Ca làm việc**: xem Ca Hành Chính Chuẩn (08:00 - 17:00, ân hạn 15 phút, trừ nghỉ trưa 1h).
-2. **Bước 2: Đăng nhập Nhân viên (`emp001@company.com`)**:
-   - Thể hiện nút bấm lớn **VÀO CA (GPS)**.
-   - Bấm nút: Trình duyệt xin quyền vị trí, backend đối chiếu bán kính văn phòng và xác nhận chấm công.
-   - Xem đồng hồ làm việc thời gian thực bắt đầu đếm trực tiếp (`00 giờ 01 phút 15 giây`).
-   - Vào mục **Đơn nghỉ phép**: Thể hiện quỹ ngày phép còn lại (10 ngày phép năm). Nộp 1 đơn xin nghỉ 2 ngày.
-3. **Bước 3: Đăng nhập Trưởng phòng IT (`manager.it@company.com`)**:
-   - Vào **Đơn nghỉ phép**: Thấy đơn của Nhân viên 1 đang ở trạng thái `Chờ phê duyệt`.
-   - Nhấn nút **Phê duyệt**: Đơn chuyển sang `Đã duyệt`. Hệ thống tự động trừ ngày phép và sinh lịch chấm công ngày phép.
-4. **Bước 4: Trình bày Phân tích & Xuất Báo cáo**:
-   - Vào **Phân tích số liệu**: Xem biểu đồ Recharts đường xu hướng, biểu đồ cột phòng ban, biểu đồ tròn phân bổ và mục **Nhận định vận hành tự động**.
-   - Vào **Báo cáo & Xuất file**: Chọn loại báo cáo, nhấn **Xuất file Excel (.xlsx)** và **Xuất file CSV**. Mở file kiểm tra tiêu đề tiếng Việt chuẩn có dấu, không lỗi font.
-   - Vào **Nhật ký kiểm toán**: Thể hiện bảng theo dõi toàn bộ các hành động vừa thực hiện trong buổi demo.
+- Dành cho lập trình viên: [DEV_GUIDE.md](DEV_GUIDE.md)
+- Dành cho người dùng cuối: [USER_GUIDE.md](USER_GUIDE.md)

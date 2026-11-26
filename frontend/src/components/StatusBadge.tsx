@@ -1,36 +1,33 @@
 import React from 'react';
-import { AttendanceStatus, LeaveRequestStatus } from '../types';
 
 interface StatusBadgeProps {
-  status: AttendanceStatus | LeaveRequestStatus | string;
+  status: string;
   size?: 'sm' | 'md';
 }
 
 export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, size = 'md' }) => {
-  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs font-medium';
+  const sizeClasses = size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-xs font-semibold';
 
   const getStyle = () => {
     switch (status) {
       case 'PRESENT':
-      case 'APPROVED':
-      case 'ACTIVE':
+      case 'STUDYING':
+      case 'COMPLETED':
         return 'bg-emerald-50 text-emerald-700 border-emerald-200';
       case 'LATE':
-      case 'PENDING':
+      case 'YELLOW':
         return 'bg-amber-50 text-amber-700 border-amber-200';
-      case 'EARLY_LEAVE':
+      case 'ORANGE':
         return 'bg-orange-50 text-orange-700 border-orange-200';
-      case 'OVERTIME':
-        return 'bg-indigo-50 text-indigo-700 border-indigo-200';
-      case 'LEAVE':
+      case 'EXCUSED_ABSENCE':
         return 'bg-blue-50 text-blue-700 border-blue-200';
-      case 'ABSENT':
-      case 'REJECTED':
-      case 'TERMINATED':
+      case 'UNEXCUSED_ABSENCE':
+      case 'RED':
+      case 'PROHIBITED_EXAM':
+      case 'DROP_RISK':
         return 'bg-rose-50 text-rose-700 border-rose-200';
-      case 'CANCELLED':
-      case 'INACTIVE':
-      case 'INCOMPLETE':
+      case 'SCHEDULED':
+      case 'DROPPED':
       default:
         return 'bg-slate-100 text-slate-600 border-slate-200';
     }
@@ -38,20 +35,19 @@ export const StatusBadge: React.FC<StatusBadgeProps> = ({ status, size = 'md' })
 
   const getLabel = () => {
     switch (status) {
-      case 'PRESENT': return 'Đúng giờ';
+      case 'PRESENT': return 'Có mặt';
       case 'LATE': return 'Đi trễ';
-      case 'EARLY_LEAVE': return 'Về sớm';
-      case 'OVERTIME': return 'Tăng ca (OT)';
-      case 'LEAVE': return 'Nghỉ phép';
-      case 'ABSENT': return 'Vắng mặt';
-      case 'INCOMPLETE': return 'Chưa hoàn thành';
-      case 'ACTIVE': return 'Đang làm việc';
-      case 'INACTIVE': return 'Tạm nghỉ';
-      case 'TERMINATED': return 'Đã nghỉ việc';
-      case 'PENDING': return 'Chờ phê duyệt';
-      case 'APPROVED': return 'Đã duyệt';
-      case 'REJECTED': return 'Từ chối';
-      case 'CANCELLED': return 'Đã hủy';
+      case 'EXCUSED_ABSENCE': return 'Vắng có phép';
+      case 'UNEXCUSED_ABSENCE': return 'Vắng không phép';
+      case 'YELLOW': return 'Nhắc nhở';
+      case 'ORANGE': return 'Nguy cơ cao';
+      case 'RED': return 'Cấm thi';
+      case 'DROP_RISK': return 'Nguy cơ bỏ học';
+      case 'STUDYING': return 'Đang học';
+      case 'PROHIBITED_EXAM': return 'Bị cấm thi';
+      case 'DROPPED': return 'Đã rút môn';
+      case 'COMPLETED': return 'Đã điểm danh';
+      case 'SCHEDULED': return 'Chưa học';
       default: return status;
     }
   };

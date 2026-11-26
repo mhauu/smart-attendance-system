@@ -20,26 +20,28 @@ app.use(
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Global rate limiting
+// Global rate limiting (tắt hoặc nới lỏng trong môi trường development để không bị nghẽn)
 const globalLimiter = rateLimit({
-  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '900000', 10),
-  max: parseInt(process.env.RATE_LIMIT_MAX || '200', 10),
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10), // 1 phút
+  max: parseInt(process.env.RATE_LIMIT_MAX || '2000', 10), // Tăng lên 2000 requests/phút
+  skip: () => process.env.NODE_ENV === 'development', // Bỏ qua rate limit khi đang dev
   message: {
     success: false,
     error: 'TOO_MANY_REQUESTS',
-    message: 'Too many requests from this IP, please try again later.',
+    message: 'Bạn đang gửi quá nhiều yêu cầu cùng lúc. Vui lòng thử lại sau giây lát.',
   },
 });
 app.use('/api', globalLimiter);
 
-// Auth endpoints specific stricter rate limit
+// Auth endpoints specific rate limit (nới lỏng cho môi trường học tập/thử nghiệm)
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: parseInt(process.env.AUTH_RATE_LIMIT_MAX || '20', 10),
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.AUTH_RATE_LIMIT_MAX || '100', 10), // 100 lần/phút
+  skip: () => process.env.NODE_ENV === 'development',
   message: {
     success: false,
     error: 'TOO_MANY_REQUESTS',
-    message: 'Too many authentication attempts, please try again later.',
+    message: 'Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 1 phút.',
   },
 });
 app.use('/api/auth/login', authLimiter);

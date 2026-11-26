@@ -1,507 +1,486 @@
-import { PrismaClient, UserRole, EmployeeStatus, EmploymentType, Gender, AttendanceStatus } from '@prisma/client';
+import { PrismaClient, UserRole, AttendanceStatus, SessionStatus, EnrollmentStatus, WarningLevel } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { subDays, format, addMinutes, setHours, setMinutes } from 'date-fns';
 
 const prisma = new PrismaClient();
-const BCRYPT_ROUNDS = 10;
-
-async function hash(pwd: string) {
-  return bcrypt.hash(pwd, BCRYPT_ROUNDS);
-}
 
 async function main() {
-  console.log('🌱 Bắt đầu khởi tạo dữ liệu mẫu thuần Việt cho Supabase / PostgreSQL...');
+  console.log('🌱 Bắt đầu nạp dữ liệu mẫu Hệ Thống Điểm Danh Sinh Viên & Phân Tích Cảnh Báo Học Vụ...');
 
-  // Xóa sạch dữ liệu cũ theo đúng thứ tự ràng buộc khóa ngoại
+  // 1. Dọn dẹp dữ liệu cũ theo thứ tự ràng buộc
   await prisma.auditLog.deleteMany();
-  await prisma.notification.deleteMany();
-  await prisma.attendance.deleteMany();
-  await prisma.leaveRequest.deleteMany();
-  await prisma.leaveBalance.deleteMany();
-  await prisma.leaveType.deleteMany();
-  await prisma.employeeLocation.deleteMany();
-  await prisma.employeeShift.deleteMany();
-  await prisma.employee.deleteMany();
-  await prisma.refreshToken.deleteMany();
+  await prisma.earlyWarning.deleteMany();
+  await prisma.attendanceRecord.deleteMany();
+  await prisma.attendanceSession.deleteMany();
+  await prisma.enrollment.deleteMany();
+  await prisma.classSection.deleteMany();
+  await prisma.semester.deleteMany();
+  await prisma.course.deleteMany();
+  await prisma.student.deleteMany();
+  await prisma.teacher.deleteMany();
+  await prisma.faculty.deleteMany();
+  await prisma.warningRuleConfig.deleteMany();
   await prisma.user.deleteMany();
-  await prisma.position.deleteMany();
-  await prisma.department.deleteMany();
-  await prisma.shift.deleteMany();
-  await prisma.location.deleteMany();
 
-  console.log('🧹 Đã dọn dẹp các bảng dữ liệu cũ.');
+  console.log('🧹 Đã dọn dẹp sạch sẽ dữ liệu cũ.');
 
-  // 1. Tạo các Phòng ban
-  const deptIT = await prisma.department.create({
-    data: { name: 'Phòng Công nghệ Thông tin', description: 'Phát triển phần mềm, vận hành hạ tầng DevOps và an toàn thông tin' },
-  });
-  const deptHR = await prisma.department.create({
-    data: { name: 'Phòng Nhân sự & Đào tạo', description: 'Quản trị nhân tài, chế độ phúc lợi, văn hóa và đào tạo doanh nghiệp' },
-  });
-  const deptFinance = await prisma.department.create({
-    data: { name: 'Phòng Tài chính - Kế toán', description: 'Quản lý ngân sách, kiểm toán, chi tiêu và hạch toán bảng lương' },
-  });
-  const deptMarketing = await prisma.department.create({
-    data: { name: 'Phòng Kinh doanh & Tiếp thị', description: 'Phát triển thị trường, quan hệ đối tác và xây dựng thương hiệu' },
-  });
+  const passwordHash = await bcrypt.hash('Admin@123', 10);
+  const teacherHash = await bcrypt.hash('Teacher@123', 10);
+  const studentHash = await bcrypt.hash('Student@123', 10);
 
-  // 2. Tạo Chức vụ
-  const posAdmin = await prisma.position.create({ data: { name: 'Quản trị Hệ thống', description: 'Phụ trách toàn bộ hệ thống máy chủ' } });
-  const posITManager = await prisma.position.create({ data: { name: 'Trưởng phòng Công nghệ Thông tin', description: 'Lãnh đạo kỹ thuật' } });
-  const posHRManager = await prisma.position.create({ data: { name: 'Trưởng phòng Nhân sự', description: 'Quản lý nhân sự' } });
-  const posDev = await prisma.position.create({ data: { name: 'Kỹ sư Phần mềm Full-Stack', description: 'Lập trình viên' } });
-  const posQA = await prisma.position.create({ data: { name: 'Kỹ sư Kiểm thử Chất lượng (QA)', description: 'Kiểm thử phần mềm' } });
-  const posHR = await prisma.position.create({ data: { name: 'Chuyên viên Nhân sự & Tuyển dụng', description: 'Nghiệp vụ nhân sự' } });
-  const posAccountant = await prisma.position.create({ data: { name: 'Kế toán viên Tổng hợp', description: 'Hạch toán sổ sách' } });
-
-  // 3. Tạo Ca làm việc (Shifts)
-  const shiftStandard = await prisma.shift.create({
+  // 2. Tạo Quy tắc cảnh báo sớm (WarningRuleConfig)
+  await prisma.warningRuleConfig.create({
     data: {
-      name: 'Ca Hành Chính Chuẩn',
-      startTime: '08:00',
-      endTime: '17:00',
-      breakStart: '12:00',
-      breakEnd: '13:00',
-      gracePeriodMinutes: 15, // Cho phép ân hạn đi trễ 15 phút
-    },
-  });
-  const shiftAfternoon = await prisma.shift.create({
-    data: {
-      name: 'Ca Chiều & Tối',
-      startTime: '13:00',
-      endTime: '21:00',
-      breakStart: '17:00',
-      breakEnd: '18:00',
-      gracePeriodMinutes: 10,
-    },
-  });
-  const shiftFlexible = await prisma.shift.create({
-    data: {
-      name: 'Ca Làm Việc Linh Hoạt',
-      startTime: '09:00',
-      endTime: '18:00',
-      breakStart: '12:30',
-      breakEnd: '13:30',
-      gracePeriodMinutes: 15,
+      name: 'Quy chế đào tạo học chế tín chỉ chuẩn',
+      maxAbsentPercent: 20.0,      // Vắng >= 20% (từ 3 buổi/15 buổi) -> Cấm thi
+      consecutiveAbsentMax: 3,     // Vắng 3 tuần liên tiếp -> Nguy cơ bỏ học
+      midtermCheckpointWeek: 7,    // Mốc kiểm tra tuần thứ 7 giữa kỳ
+      midtermMaxAbsent: 2,         // Tại tuần 7 vắng >= 2 buổi -> Cảnh báo nguy cơ cao
     },
   });
 
-  // 4. Tạo Văn phòng / Địa điểm chấm công GPS Geofence
-  const locHCMC = await prisma.location.create({
+  // 3. Tạo Khoa / Viện
+  const fitFaculty = await prisma.faculty.create({
     data: {
-      name: 'Trụ sở chính TP. Hồ Chí Minh',
-      address: 'Tòa nhà Vincom Center, 72 Lê Thánh Tôn, Bến Nghé, Quận 1, TP.HCM',
-      latitude: 10.776889,
-      longitude: 106.700806,
-      allowedRadiusMeters: 150, // Bán kính cho phép 150 mét
-    },
-  });
-  const locDaNang = await prisma.location.create({
-    data: {
-      name: 'Chi nhánh Đà Nẵng',
-      address: 'Khu Công viên Phần mềm, 15 Quang Trung, Hải Châu, Đà Nẵng',
-      latitude: 16.054407,
-      longitude: 108.202167,
-      allowedRadiusMeters: 100,
-    },
-  });
-  const locHanoi = await prisma.location.create({
-    data: {
-      name: 'Chi nhánh Hà Nội',
-      address: 'Tòa nhà Lotte Center, 54 Liễu Giai, Cống Vị, Ba Đình, Hà Nội',
-      latitude: 21.028511,
-      longitude: 105.854444,
-      allowedRadiusMeters: 120,
+      code: 'CNTT',
+      name: 'Khoa Công nghệ Thông tin',
+      description: 'Đào tạo kỹ sư phần mềm, mạng máy tính và hệ thống thông tin',
     },
   });
 
-  // 5. Tạo Các loại nghỉ phép
-  const leaveAnnual = await prisma.leaveType.create({
-    data: { name: 'Nghỉ phép năm', defaultDaysPerYear: 12, isPaid: true },
-  });
-  const leaveSick = await prisma.leaveType.create({
-    data: { name: 'Nghỉ ốm hưởng BHXH', defaultDaysPerYear: 5, isPaid: true },
-  });
-  const leavePersonal = await prisma.leaveType.create({
-    data: { name: 'Nghỉ việc riêng hưởng nguyên lương', defaultDaysPerYear: 3, isPaid: true },
-  });
-  const leaveUnpaid = await prisma.leaveType.create({
-    data: { name: 'Nghỉ không hưởng lương', defaultDaysPerYear: 0, isPaid: false },
+  const isFaculty = await prisma.faculty.create({
+    data: {
+      code: 'HTTT',
+      name: 'Khoa Hệ thống Thông tin & Khoa học Dữ liệu',
+      description: 'Đào tạo phân tích dữ liệu và hệ thống thông tin quản lý',
+    },
   });
 
-  // 6. Tạo Tài khoản Người dùng & Hồ sơ Nhân viên thuần Việt
-  const adminPassword = await hash('Admin@123');
-  const managerPassword = await hash('Manager@123');
-  const employeePassword = await hash('Employee@123');
-
-  // Quản trị viên (ADMIN)
+  // 4. Tạo Tài khoản Quản trị viên (Phòng Đào tạo)
   const adminUser = await prisma.user.create({
-    data: { email: 'admin@company.com', passwordHash: adminPassword, role: UserRole.ADMIN },
-  });
-  const adminEmp = await prisma.employee.create({
     data: {
-      userId: adminUser.id,
-      employeeCode: 'NV0001',
-      fullName: 'Trần Quản Trị',
-      phone: '0901234567',
-      gender: Gender.MALE,
-      hireDate: new Date('2023-01-01'),
-      departmentId: deptIT.id,
-      positionId: posAdmin.id,
-      status: EmployeeStatus.ACTIVE,
+      email: 'admin@school.edu.vn',
+      passwordHash,
+      fullName: 'Phòng Đào Tạo & Khảo Thí',
+      role: UserRole.ADMIN,
     },
   });
 
-  // Trưởng phòng IT (MANAGER)
-  const managerITUser = await prisma.user.create({
-    data: { email: 'manager.it@company.com', passwordHash: managerPassword, role: UserRole.MANAGER },
-  });
-  const managerITEmp = await prisma.employee.create({
-    data: {
-      userId: managerITUser.id,
-      employeeCode: 'NV0002',
-      fullName: 'Nguyễn Văn Minh (Trưởng phòng IT)',
-      phone: '0902345678',
-      gender: Gender.MALE,
-      hireDate: new Date('2023-02-15'),
-      departmentId: deptIT.id,
-      positionId: posITManager.id,
-      status: EmployeeStatus.ACTIVE,
+  // 5. Tạo Giảng viên (Teachers)
+  const teachersData = [
+    {
+      email: 'gv.hung@school.edu.vn',
+      fullName: 'TS. Nguyễn Văn Hùng',
+      teacherCode: 'GV001',
+      phone: '0903111222',
+      title: 'Tiến sĩ - Trưởng bộ môn KTPM',
+      facultyId: fitFaculty.id,
     },
-  });
-  await prisma.department.update({ where: { id: deptIT.id }, data: { managerId: managerITEmp.id } });
-
-  // Trưởng phòng HR (MANAGER)
-  const managerHRUser = await prisma.user.create({
-    data: { email: 'manager.hr@company.com', passwordHash: managerPassword, role: UserRole.MANAGER },
-  });
-  const managerHREmp = await prisma.employee.create({
-    data: {
-      userId: managerHRUser.id,
-      employeeCode: 'NV0003',
-      fullName: 'Trần Thị Thu Mai (Trưởng phòng Nhân sự)',
-      phone: '0903456789',
-      gender: Gender.FEMALE,
-      hireDate: new Date('2023-03-01'),
-      departmentId: deptHR.id,
-      positionId: posHRManager.id,
-      status: EmployeeStatus.ACTIVE,
+    {
+      email: 'gv.mai@school.edu.vn',
+      fullName: 'ThS. Trần Thị Mai',
+      teacherCode: 'GV002',
+      phone: '0903333444',
+      title: 'Thạc sĩ - Giảng viên chính',
+      facultyId: fitFaculty.id,
     },
-  });
-  await prisma.department.update({ where: { id: deptHR.id }, data: { managerId: managerHREmp.id } });
-
-  // Danh sách Nhân viên tiêu chuẩn thuần Việt
-  const employeeData = [
-    { email: 'emp001@company.com', name: 'Lê Hoàng Nam', code: 'NV0004', dept: deptIT.id, pos: posDev.id, gender: Gender.MALE, loc: locHCMC.id },
-    { email: 'emp002@company.com', name: 'Phạm Thu Hương', code: 'NV0005', dept: deptIT.id, pos: posQA.id, gender: Gender.FEMALE, loc: locHCMC.id },
-    { email: 'emp003@company.com', name: 'Vũ Quốc Bảo', code: 'NV0006', dept: deptHR.id, pos: posHR.id, gender: Gender.MALE, loc: locHCMC.id },
-    { email: 'emp004@company.com', name: 'Đỗ Thị Lan', code: 'NV0007', dept: deptFinance.id, pos: posAccountant.id, gender: Gender.FEMALE, loc: locDaNang.id },
-    { email: 'emp005@company.com', name: 'Nguyễn Thanh Sơn', code: 'NV0008', dept: deptIT.id, pos: posDev.id, gender: Gender.MALE, loc: locHCMC.id },
+    {
+      email: 'gv.nam@school.edu.vn',
+      fullName: 'TS. Lê Hoàng Nam',
+      teacherCode: 'GV003',
+      phone: '0903555666',
+      title: 'Tiến sĩ - Bộ môn Khoa học máy tính',
+      facultyId: fitFaculty.id,
+    },
+    {
+      email: 'gv.bao@school.edu.vn',
+      fullName: 'ThS. Phạm Quốc Bảo',
+      teacherCode: 'GV004',
+      phone: '0903777888',
+      title: 'Thạc sĩ - Bộ môn Mạng máy tính',
+      facultyId: fitFaculty.id,
+    },
   ];
 
-  const allEmployees = [adminEmp, managerITEmp, managerHREmp];
-
-  for (const emp of employeeData) {
+  const createdTeachers: any[] = [];
+  for (const t of teachersData) {
     const user = await prisma.user.create({
-      data: { email: emp.email, passwordHash: employeePassword, role: UserRole.EMPLOYEE },
-    });
-    const createdEmp = await prisma.employee.create({
       data: {
+        email: t.email,
+        passwordHash: teacherHash,
+        fullName: t.fullName,
+        role: UserRole.TEACHER,
+      },
+    });
+
+    const teacher = await prisma.teacher.create({
+      data: {
+        teacherCode: t.teacherCode,
+        fullName: t.fullName,
+        email: t.email,
+        phone: t.phone,
+        title: t.title,
+        facultyId: t.facultyId,
         userId: user.id,
-        employeeCode: emp.code,
-        fullName: emp.name,
-        phone: '09' + Math.floor(10000000 + Math.random() * 90000000),
-        gender: emp.gender,
-        hireDate: new Date('2023-06-01'),
-        departmentId: emp.dept,
-        positionId: emp.pos,
-        status: EmployeeStatus.ACTIVE,
       },
     });
-    allEmployees.push(createdEmp);
+    createdTeachers.push(teacher);
   }
 
-  // 7. Gán Ca làm việc, Văn phòng và Quỹ phép năm cho toàn bộ nhân viên
-  const effectiveFrom = new Date('2023-01-01');
-  const currentYear = new Date().getFullYear();
+  // 6. Tạo Sinh viên (Students) - 25 sinh viên
+  const studentNames = [
+    { name: 'Nguyễn Văn An', code: 'SV210001', email: 'sv.an@school.edu.vn', phone: '0912000001', note: 'Chăm chỉ, đi học đầy đủ 100%' },
+    { name: 'Trần Thị Bình', code: 'SV210002', email: 'sv.binh@school.edu.vn', phone: '0912000002', note: 'Chuyên cần tốt, vắng 1 buổi có phép' },
+    { name: 'Lê Văn Cường', code: 'SV210003', email: 'sv.cuong@school.edu.vn', phone: '0912000003', note: 'Cảnh báo nguy cơ cao: vắng 2 buổi tại tuần 5' },
+    { name: 'Phạm Quốc Dũng', code: 'SV210004', email: 'sv.dung@school.edu.vn', phone: '0912000004', note: 'Bị cấm thi: vắng 4 buổi (vượt 20%)' },
+    { name: 'Hoàng Thị Em', code: 'SV210005', email: 'sv.em@school.edu.vn', phone: '0912000005', note: 'Nguy cơ bỏ học: vắng 3 tuần liên tiếp 6,7,8' },
+    { name: 'Vũ Minh Đức', code: 'SV210006', email: 'sv.duc@school.edu.vn', phone: '0912000006', note: 'Bình thường' },
+    { name: 'Đặng Ngọc Giang', code: 'SV210007', email: 'sv.giang@school.edu.vn', phone: '0912000007', note: 'Bình thường' },
+    { name: 'Bùi Thanh Hải', code: 'SV210008', email: 'sv.hai@school.edu.vn', phone: '0912000008', note: 'Bình thường' },
+    { name: 'Đỗ Quang Huy', code: 'SV210009', email: 'sv.huy@school.edu.vn', phone: '0912000009', note: 'Cảnh báo nhẹ' },
+    { name: 'Hồ Mỹ Khanh', code: 'SV210010', email: 'sv.khanh@school.edu.vn', phone: '0912000010', note: 'Bình thường' },
+    { name: 'Dương Tấn Lộc', code: 'SV210011', email: 'sv.loc@school.edu.vn', phone: '0912000011', note: 'Bình thường' },
+    { name: 'Ngô Trọng Nghĩa', code: 'SV210012', email: 'sv.nghia@school.edu.vn', phone: '0912000012', note: 'Bình thường' },
+    { name: 'Phan Thảo Oanh', code: 'SV210013', email: 'sv.oanh@school.edu.vn', phone: '0912000013', note: 'Bình thường' },
+    { name: 'Trịnh Hoài Phong', code: 'SV210014', email: 'sv.phong@school.edu.vn', phone: '0912000014', note: 'Vắng 2 buổi' },
+    { name: 'Võ Minh Quân', code: 'SV210015', email: 'sv.quan@school.edu.vn', phone: '0912000015', note: 'Bình thường' },
+    { name: 'Mai Như Quỳnh', code: 'SV210016', email: 'sv.quynh@school.edu.vn', phone: '0912000016', note: 'Bình thường' },
+    { name: 'Lý Quốc Sơn', code: 'SV210017', email: 'sv.son@school.edu.vn', phone: '0912000017', note: 'Bình thường' },
+    { name: 'Tạ Minh Tâm', code: 'SV210018', email: 'sv.tam@school.edu.vn', phone: '0912000018', note: 'Bình thường' },
+    { name: 'Lương Ánh Tuyết', code: 'SV210019', email: 'sv.tuyet@school.edu.vn', phone: '0912000019', note: 'Bình thường' },
+    { name: 'Cao Quốc Uy', code: 'SV210020', email: 'sv.uy@school.edu.vn', phone: '0912000020', note: 'Bình thường' },
+  ];
 
-  for (const emp of allEmployees) {
-    // Phân ca
-    await prisma.employeeShift.create({
+  const createdStudents: any[] = [];
+  for (const s of studentNames) {
+    const user = await prisma.user.create({
       data: {
-        employeeId: emp.id,
-        shiftId: shiftStandard.id,
-        effectiveFrom,
-        isActive: true,
+        email: s.email,
+        passwordHash: studentHash,
+        fullName: s.name,
+        role: UserRole.STUDENT,
       },
     });
 
-    // Phân bổ địa điểm văn phòng
-    await prisma.employeeLocation.create({
+    const student = await prisma.student.create({
       data: {
-        employeeId: emp.id,
-        locationId: emp.departmentId === deptFinance.id ? locDaNang.id : locHCMC.id,
-        effectiveFrom,
-        isActive: true,
+        studentCode: s.code,
+        fullName: s.name,
+        email: s.email,
+        phone: s.phone,
+        className: '21DTH01',
+        major: 'Kỹ thuật phần mềm',
+        academicYear: '2021 - 2025',
+        userId: user.id,
       },
     });
-
-    // Quỹ phép năm
-    await prisma.leaveBalance.createMany({
-      data: [
-        { employeeId: emp.id, leaveTypeId: leaveAnnual.id, year: currentYear, totalDays: 12, usedDays: 2, pendingDays: 0 },
-        { employeeId: emp.id, leaveTypeId: leaveSick.id, year: currentYear, totalDays: 5, usedDays: 1, pendingDays: 0 },
-        { employeeId: emp.id, leaveTypeId: leavePersonal.id, year: currentYear, totalDays: 3, usedDays: 0, pendingDays: 0 },
-      ],
-    });
+    createdStudents.push(student);
   }
 
-  // 8. Tạo dữ liệu lịch sử chấm công 45 ngày làm việc vừa qua với tính biến thiên chân thực
-  console.log('📊 Đang tạo 45 ngày lịch sử chấm công thực tế...');
-  const baseLat = 10.776889;
-  const baseLng = 106.700806;
+  // 7. Tạo Học kỳ (Semester)
+  const semester = await prisma.semester.create({
+    data: {
+      code: '2024_1',
+      name: 'Học kỳ 1 (Năm học 2024 - 2025)',
+      academicYear: '2024 - 2025',
+      startDate: new Date('2024-09-02'),
+      endDate: new Date('2024-12-25'),
+      isCurrent: true,
+    },
+  });
 
-  for (let dayOffset = 45; dayOffset >= 1; dayOffset--) {
-    const workDate = subDays(new Date(), dayOffset);
-    const dayOfWeek = workDate.getDay();
+  // 8. Tạo Danh sách Môn học (Courses)
+  const courseWeb = await prisma.course.create({
+    data: {
+      code: 'IT001',
+      name: 'Lập trình Web nâng cao (React & Node.js)',
+      credits: 3,
+      totalSessions: 15,
+      maxAbsentAllowed: 3,
+      facultyId: fitFaculty.id,
+      description: 'Xây dựng ứng dụng web hiện đại full-stack',
+    },
+  });
 
-    // Bỏ qua Thứ Bảy (6) và Chủ Nhật (0)
-    if (dayOfWeek === 0 || dayOfWeek === 6) continue;
+  const courseDB = await prisma.course.create({
+    data: {
+      code: 'IT002',
+      name: 'Cơ sở dữ liệu nâng cao & Tối ưu hóa',
+      credits: 3,
+      totalSessions: 15,
+      maxAbsentAllowed: 3,
+      facultyId: fitFaculty.id,
+      description: 'Thiết kế chỉ mục, phân vùng và tối ưu hóa truy vấn SQL',
+    },
+  });
 
-    for (let empIndex = 0; empIndex < allEmployees.length; empIndex++) {
-      const emp = allEmployees[empIndex];
-      const seed = (dayOffset * 7 + empIndex * 13) % 100;
+  const courseDSA = await prisma.course.create({
+    data: {
+      code: 'IT003',
+      name: 'Cấu trúc dữ liệu & Giải thuật ứng dụng',
+      credits: 4,
+      totalSessions: 15,
+      maxAbsentAllowed: 3,
+      facultyId: fitFaculty.id,
+      description: 'Giải thuật đồ thị, quy hoạch động và cấu trúc nâng cao',
+    },
+  });
 
-      // Phân bổ thực tế:
-      // ~78% Đúng giờ
-      // ~10% Đi trễ
-      // ~4% Về sớm
-      // ~4% Tăng ca
-      // ~2% Nghỉ phép có duyệt
-      // ~2% Vắng không phép
+  const courseNet = await prisma.course.create({
+    data: {
+      code: 'IT004',
+      name: 'Mạng máy tính & An toàn thông tin',
+      credits: 3,
+      totalSessions: 15,
+      maxAbsentAllowed: 3,
+      facultyId: fitFaculty.id,
+      description: 'Môn học ca sáng sớm thứ 7 (môn có tỷ lệ sinh viên vắng cao bất thường)',
+    },
+  });
 
-      if (seed < 2) {
-        // VẮNG KHÔNG PHÉP
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            shiftId: shiftStandard.id,
-            locationId: locHCMC.id,
-            workDate,
-            status: AttendanceStatus.ABSENT,
-            lateMinutes: 0,
-            workingHours: 0,
-            overtimeHours: 0,
-            notes: 'Vắng mặt không có lý do',
-          },
-        });
-      } else if (seed < 4) {
-        // NGHỈ PHÉP CÓ DUYỆT
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            shiftId: shiftStandard.id,
-            locationId: locHCMC.id,
-            workDate,
-            status: AttendanceStatus.LEAVE,
-            lateMinutes: 0,
-            workingHours: 0,
-            overtimeHours: 0,
-            notes: 'Nghỉ phép năm đã được phê duyệt',
-          },
-        });
-      } else if (seed < 14) {
-        // ĐI TRỄ (Check-in từ 08:20 đến 08:40)
-        const lateMins = 20 + ((seed * 2) % 20);
-        let checkInTime = setHours(workDate, 8);
-        checkInTime = setMinutes(checkInTime, lateMins);
+  // 9. Tạo Lớp học phần (ClassSections)
+  const classWeb = await prisma.classSection.create({
+    data: {
+      sectionCode: 'IT001.N11',
+      courseId: courseWeb.id,
+      semesterId: semester.id,
+      teacherId: createdTeachers[0].id, // TS. Nguyễn Văn Hùng
+      room: 'B1.02',
+      dayOfWeek: 2, // Thứ 2
+      startPeriod: 1,
+      endPeriod: 3,
+      maxStudents: 50,
+    },
+  });
 
-        let checkOutTime = setHours(workDate, 17);
-        checkOutTime = setMinutes(checkOutTime, 5);
+  const classDB = await prisma.classSection.create({
+    data: {
+      sectionCode: 'IT002.N12',
+      courseId: courseDB.id,
+      semesterId: semester.id,
+      teacherId: createdTeachers[1].id, // ThS. Trần Thị Mai
+      room: 'A2.301',
+      dayOfWeek: 3, // Thứ 3
+      startPeriod: 4,
+      endPeriod: 6,
+      maxStudents: 50,
+    },
+  });
 
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            shiftId: shiftStandard.id,
-            locationId: locHCMC.id,
-            workDate,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            checkInLatitude: baseLat + 0.0001,
-            checkInLongitude: baseLng + 0.0001,
-            checkInAccuracy: 12.0,
-            checkOutLatitude: baseLat,
-            checkOutLongitude: baseLng,
-            checkOutAccuracy: 10.0,
-            lateMinutes: lateMins - 15, // Trừ 15 phút ân hạn
-            workingHours: 7.75,
-            status: AttendanceStatus.LATE,
-          },
-        });
-      } else if (seed < 18) {
-        // VỀ SỚM (Về lúc 16:15)
-        let checkInTime = setHours(workDate, 7);
-        checkInTime = setMinutes(checkInTime, 55);
+  const classDSA = await prisma.classSection.create({
+    data: {
+      sectionCode: 'IT003.N13',
+      courseId: courseDSA.id,
+      semesterId: semester.id,
+      teacherId: createdTeachers[2].id, // TS. Lê Hoàng Nam
+      room: 'C3.102',
+      dayOfWeek: 4, // Thứ 4
+      startPeriod: 7,
+      endPeriod: 9,
+      maxStudents: 50,
+    },
+  });
 
-        let checkOutTime = setHours(workDate, 16);
-        checkOutTime = setMinutes(checkOutTime, 15);
+  const classNet = await prisma.classSection.create({
+    data: {
+      sectionCode: 'IT004.N14',
+      courseId: courseNet.id,
+      semesterId: semester.id,
+      teacherId: createdTeachers[3].id, // ThS. Phạm Quốc Bảo
+      room: 'D1.405',
+      dayOfWeek: 7, // Thứ 7 (Ca sáng sớm -> nhiều SV nghỉ)
+      startPeriod: 1,
+      endPeriod: 3,
+      maxStudents: 50,
+    },
+  });
 
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            shiftId: shiftStandard.id,
-            locationId: locHCMC.id,
-            workDate,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            checkInLatitude: baseLat,
-            checkInLongitude: baseLng,
-            checkInAccuracy: 8.0,
-            checkOutLatitude: baseLat,
-            checkOutLongitude: baseLng,
-            checkOutAccuracy: 8.0,
-            earlyLeaveMinutes: 45,
-            workingHours: 7.33,
-            status: AttendanceStatus.EARLY_LEAVE,
-          },
-        });
-      } else if (seed < 24) {
-        // TĂNG CA (Về lúc 18:30)
-        let checkInTime = setHours(workDate, 7);
-        checkInTime = setMinutes(checkInTime, 50);
+  const classSections = [classWeb, classDB, classDSA, classNet];
 
-        let checkOutTime = setHours(workDate, 18);
-        checkOutTime = setMinutes(checkOutTime, 30);
+  // 10. Đăng ký sinh viên vào các lớp (Enrollment)
+  console.log('📝 Đang ghi danh sinh viên vào các lớp học phần...');
+  const enrollmentData: any[] = [];
+  for (const cs of classSections) {
+    for (const st of createdStudents) {
+      enrollmentData.push({
+        classSectionId: cs.id,
+        studentId: st.id,
+        status: EnrollmentStatus.STUDYING,
+      });
+    }
+  }
+  await prisma.enrollment.createMany({ data: enrollmentData });
 
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            shiftId: shiftStandard.id,
-            locationId: locHCMC.id,
-            workDate,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            checkInLatitude: baseLat,
-            checkInLongitude: baseLng,
-            checkInAccuracy: 15.0,
-            checkOutLatitude: baseLat,
-            checkOutLongitude: baseLng,
-            checkOutAccuracy: 12.0,
-            overtimeHours: 1.5,
-            workingHours: 9.67,
-            status: AttendanceStatus.OVERTIME,
-          },
-        });
-      } else {
-        // ĐÚNG GIỜ (Check-in 07:50 - 08:05, Check-out 17:00 - 17:10)
-        const checkInOffset = (seed % 15) - 10;
-        let checkInTime = setHours(workDate, 8);
-        checkInTime = addMinutes(checkInTime, checkInOffset);
+  // 11. Tạo 15 Buổi học / Tuần học cho mỗi lớp
+  console.log('📅 Đang khởi tạo 15 tuần học và dữ liệu điểm danh thực tế...');
+  const startDate = new Date('2024-09-02');
+  const allAttendanceRecords: any[] = [];
 
-        const checkOutOffset = seed % 15;
-        let checkOutTime = setHours(workDate, 17);
-        checkOutTime = addMinutes(checkOutTime, checkOutOffset);
+  for (const cs of classSections) {
+    for (let week = 1; week <= 15; week++) {
+      const sessionDate = new Date(startDate);
+      sessionDate.setDate(startDate.getDate() + (week - 1) * 7 + (cs.dayOfWeek - 2));
 
-        await prisma.attendance.create({
-          data: {
-            employeeId: emp.id,
-            shiftId: shiftStandard.id,
-            locationId: locHCMC.id,
-            workDate,
-            checkIn: checkInTime,
-            checkOut: checkOutTime,
-            checkInLatitude: baseLat,
-            checkInLongitude: baseLng,
-            checkInAccuracy: 10.0,
-            checkOutLatitude: baseLat,
-            checkOutLongitude: baseLng,
-            checkOutAccuracy: 10.0,
-            workingHours: 8.0,
-            status: AttendanceStatus.PRESENT,
-          },
-        });
+      const isCompleted = week <= 10;
+      const session = await prisma.attendanceSession.create({
+        data: {
+          classSectionId: cs.id,
+          sessionNumber: week,
+          sessionDate,
+          topic: `Tuần ${week}: Nội dung chuyên đề bài giảng số ${week}`,
+          status: isCompleted ? SessionStatus.COMPLETED : SessionStatus.SCHEDULED,
+        },
+      });
+
+      // Điểm danh cho tuần 1 đến 10
+      if (isCompleted) {
+        for (let i = 0; i < createdStudents.length; i++) {
+          const st = createdStudents[i];
+          let status: AttendanceStatus = AttendanceStatus.PRESENT;
+          let note: string | null = null;
+
+          // Cố ý thiết lập các kịch bản cụ thể cho sinh viên để phục vụ thuật toán cảnh báo & phân tích
+          if (cs.sectionCode === 'IT001.N11') {
+            // Lớp Lập trình Web
+            if (st.studentCode === 'SV210001') {
+              // SV 1: Đi học đầy đủ 100%
+              status = AttendanceStatus.PRESENT;
+            } else if (st.studentCode === 'SV210002') {
+              // SV 2: Vắng 1 buổi tuần 3 có phép
+              if (week === 3) {
+                status = AttendanceStatus.EXCUSED_ABSENCE;
+                note = 'Xin phép về quê có giấy gia đình';
+              }
+            } else if (st.studentCode === 'SV210003') {
+              // SV 3: Vắng 2 buổi (tuần 2, tuần 5) -> CẢNH BÁO NGUY CƠ CAO TẠI TUẦN 5
+              if (week === 2 || week === 5) {
+                status = AttendanceStatus.UNEXCUSED_ABSENCE;
+                note = 'Vắng không phép';
+              }
+            } else if (st.studentCode === 'SV210004') {
+              // SV 4: Vắng 4 buổi (tuần 2, 4, 7, 9) -> BỊ CẤM THI
+              if ([2, 4, 7, 9].includes(week)) {
+                status = AttendanceStatus.UNEXCUSED_ABSENCE;
+                note = 'Vắng không có lý do';
+              }
+            } else if (st.studentCode === 'SV210005') {
+              // SV 5: Vắng 3 tuần liên tiếp 6, 7, 8 -> NGUY CƠ BỎ HỌC
+              if ([6, 7, 8].includes(week)) {
+                status = AttendanceStatus.UNEXCUSED_ABSENCE;
+                note = 'Nghỉ liên tiếp không liên lạc được';
+              }
+            } else {
+              // Các sinh viên khác: thỉnh thoảng trễ hoặc vắng 1 buổi ngẫu nhiên
+              if ((i + week) % 13 === 0) {
+                status = AttendanceStatus.LATE;
+                note = 'Vào lớp trễ 15 phút';
+              } else if ((i + week) % 19 === 0) {
+                status = AttendanceStatus.UNEXCUSED_ABSENCE;
+              }
+            }
+          } else if (cs.sectionCode === 'IT004.N14') {
+            // Lớp Mạng máy tính (Thứ 7 sáng sớm): Tỷ lệ vắng cao bất thường (Môn học có vấn đề)
+            if (st.studentCode === 'SV210004' || st.studentCode === 'SV210005') {
+              if (week % 2 === 0) status = AttendanceStatus.UNEXCUSED_ABSENCE;
+            } else if ((i + week) % 3 === 0) {
+              status = AttendanceStatus.UNEXCUSED_ABSENCE;
+              note = 'Ngủ quên ca sáng';
+            } else if ((i + week) % 5 === 0) {
+              status = AttendanceStatus.LATE;
+              note = 'Kẹt xe ca sáng';
+            }
+          } else {
+            // Các lớp khác: phân phối thông thường
+            if (st.studentCode === 'SV210004' && [3, 6, 8].includes(week)) {
+              status = AttendanceStatus.UNEXCUSED_ABSENCE;
+            } else if ((i * 3 + week) % 17 === 0) {
+              status = AttendanceStatus.UNEXCUSED_ABSENCE;
+            }
+          }
+
+          allAttendanceRecords.push({
+            sessionId: session.id,
+            studentId: st.id,
+            status,
+            note,
+          });
+        }
       }
     }
   }
 
-  // 9. Tạo Đơn xin nghỉ phép mẫu
-  await prisma.leaveRequest.create({
+  console.log(`⚡ Đang lưu đồng loạt ${allAttendanceRecords.length} bản ghi điểm danh...`);
+  await prisma.attendanceRecord.createMany({ data: allAttendanceRecords });
+
+  // 12. Tạo Bảng Cảnh báo sớm (Early Warnings) thực tế theo dữ liệu đã điểm danh
+  console.log('🚨 Đang kích hoạt các bản ghi Cảnh báo học vụ sớm (n lần tại tuần k)...');
+
+  // Cảnh báo 1: SV210003 - Lê Văn Cường vắng 2 buổi tại tuần k=5 (Nguy cơ cấm thi)
+  const sv3 = createdStudents.find((s) => s.studentCode === 'SV210003');
+  await prisma.earlyWarning.create({
     data: {
-      employeeId: allEmployees[3].id, // NV0004 Lê Hoàng Nam
-      leaveTypeId: leaveAnnual.id,
-      startDate: subDays(new Date(), 10),
-      endDate: subDays(new Date(), 9),
-      totalDays: 2,
-      reason: 'Về quê thăm gia đình',
-      status: 'APPROVED',
-      reviewedBy: adminUser.id,
-      reviewedAt: subDays(new Date(), 11),
+      studentId: sv3.id,
+      classSectionId: classWeb.id,
+      weekNumber: 5,
+      absentCount: 2,
+      totalSessions: 15,
+      warningLevel: WarningLevel.ORANGE,
+      reason: 'Sinh viên đã vắng 2/15 buổi tại mốc Tuần 5. Nguy cơ chạm ngưỡng cấm thi (ngưỡng tối đa: 3 buổi).',
+      isResolved: false,
     },
   });
 
-  await prisma.leaveRequest.create({
+  // Cảnh báo 2: SV210004 - Phạm Quốc Dũng vắng 4 buổi tại tuần k=9 (ĐÃ BỊ CẤM THI)
+  const sv4 = createdStudents.find((s) => s.studentCode === 'SV210004');
+  await prisma.earlyWarning.create({
     data: {
-      employeeId: allEmployees[4].id, // NV0005 Phạm Thu Hương
-      leaveTypeId: leaveSick.id,
-      startDate: subDays(new Date(), 5),
-      endDate: subDays(new Date(), 5),
-      totalDays: 1,
-      reason: 'Bị sốt cảm cúm, đi khám bệnh viện',
-      status: 'APPROVED',
-      reviewedBy: managerITUser.id,
-      reviewedAt: subDays(new Date(), 6),
+      studentId: sv4.id,
+      classSectionId: classWeb.id,
+      weekNumber: 9,
+      absentCount: 4,
+      totalSessions: 15,
+      warningLevel: WarningLevel.RED,
+      reason: 'Sinh viên đã vắng 4 buổi (vượt quá 20% tổng số buổi quy định). ĐÃ BỊ CẤM THI HỌC PHẦN.',
+      isResolved: false,
     },
   });
 
-  await prisma.leaveRequest.create({
-    data: {
-      employeeId: allEmployees[5].id, // NV0006 Vũ Quốc Bảo
-      leaveTypeId: leavePersonal.id,
-      startDate: new Date(),
-      endDate: addMinutes(new Date(), 1440 * 2),
-      totalDays: 2,
-      reason: 'Giải quyết công việc gia đình đột xuất',
-      status: 'PENDING',
-    },
+  // Cập nhật trạng thái enrollment của SV210004 thành PROHIBITED_EXAM
+  await prisma.enrollment.updateMany({
+    where: { studentId: sv4.id, classSectionId: classWeb.id },
+    data: { status: EnrollmentStatus.PROHIBITED_EXAM },
   });
 
-  // 10. Tạo Thông báo hệ thống Tiếng Việt
-  for (const emp of allEmployees) {
-    await prisma.notification.create({
-      data: {
-        userId: emp.userId,
-        title: 'Chào mừng bạn đến với Hệ thống Chấm công & Phân tích Nhân sự',
-        message: 'Tài khoản của bạn đã được kích hoạt thành công. Vui lòng kiểm tra ca làm việc và văn phòng chấm công được phân công.',
-        type: 'SYSTEM',
-        isRead: true,
-      },
-    });
-  }
-
-  // 11. Tạo Nhật ký kiểm toán mẫu (Audit Log)
-  await prisma.auditLog.create({
+  // Cảnh báo 3: SV210005 - Hoàng Thị Em vắng 3 tuần liên tiếp 6,7,8 tại tuần k=8 (NGUY CƠ BỎ HỌC)
+  const sv5 = createdStudents.find((s) => s.studentCode === 'SV210005');
+  await prisma.earlyWarning.create({
     data: {
-      userId: adminUser.id,
-      action: 'CREATE',
-      entity: 'Hệ thống',
-      description: 'Khởi tạo hệ thống và cấu hình dữ liệu mẫu chuẩn hóa doanh nghiệp thành công',
+      studentId: sv5.id,
+      classSectionId: classWeb.id,
+      weekNumber: 8,
+      absentCount: 3,
+      totalSessions: 15,
+      warningLevel: WarningLevel.DROP_RISK,
+      reason: 'Sinh viên vắng 3 tuần liên tiếp (Tuần 6, Tuần 7, Tuần 8). Cảnh báo nguy cơ thôi học / bỏ học.',
+      isResolved: false,
     },
   });
 
   console.log('✅ Khởi tạo dữ liệu mẫu hoàn tất thành công!');
   console.log('====================================================');
-  console.log('Danh sách tài khoản kiểm thử:');
-  console.log('1. Quản trị viên:    admin@company.com      | Admin@123');
-  console.log('2. Trưởng phòng IT:  manager.it@company.com | Manager@123');
-  console.log('3. Trưởng phòng HR:  manager.hr@company.com | Manager@123');
-  console.log('4. Nhân viên 1:      emp001@company.com     | Employee@123 (Văn phòng TP.HCM)');
-  console.log('5. Nhân viên 4:      emp004@company.com     | Employee@123 (Chi nhánh Đà Nẵng)');
+  console.log('TÀI KHOẢN ĐĂNG NHẬP KIỂM THỬ:');
+  console.log('1. Quản trị viên (Đào tạo): admin@school.edu.vn | Admin@123');
+  console.log('2. Giảng viên 1 (Lập trình Web): gv.hung@school.edu.vn | Teacher@123');
+  console.log('3. Giảng viên 2 (Cơ sở dữ liệu): gv.mai@school.edu.vn | Teacher@123');
+  console.log('4. Giảng viên 4 (Mạng máy tính): gv.bao@school.edu.vn | Teacher@123');
+  console.log('5. Sinh viên (100% chuyên cần): sv.an@school.edu.vn | Student@123');
+  console.log('6. Sinh viên (Cảnh báo vắng): sv.cuong@school.edu.vn | Student@123');
+  console.log('7. Sinh viên (Bị cấm thi): sv.dung@school.edu.vn | Student@123');
   console.log('====================================================');
 }
 
 main()
   .catch((e) => {
-    console.error('Lỗi khởi tạo dữ liệu mẫu:', e);
+    console.error('❌ Lỗi khi khởi tạo seed data:', e);
     process.exit(1);
   })
   .finally(async () => {

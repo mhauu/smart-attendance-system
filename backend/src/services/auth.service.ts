@@ -11,14 +11,15 @@ import {
   ChangePasswordInput,
 } from '../validators/auth.validator';
 
-const BCRYPT_ROUNDS = 12;
+const BCRYPT_ROUNDS = 10;
 
 export class AuthService {
   async login(input: LoginInput, ipAddress?: string) {
     const user = await prisma.user.findUnique({
       where: { email: input.email.toLowerCase() },
       include: {
-        employee: { select: { id: true, fullName: true, status: true } },
+        teacherProfile: { select: { id: true, teacherCode: true, fullName: true, title: true } },
+        studentProfile: { select: { id: true, studentCode: true, fullName: true, className: true } },
       },
     });
 
@@ -31,48 +32,34 @@ export class AuthService {
       throw new AppError('Email hoặc mật khẩu không chính xác.', 401, 'DANG_NHAP_THAT_BAI');
     }
 
-    if (user.employee && user.employee.status === 'TERMINATED') {
-      throw new AppError(
-        'Tài khoản này đã bị khóa do nhân viên đã nghỉ việc. Vui lòng liên hệ phòng Nhân sự.',
-        403,
-        'TAI_KHOAN_BI_KHOA'
-      );
-    }
-
     const payload = {
       id: user.id,
       email: user.email,
       role: user.role,
-      employeeId: user.employee?.id,
+      teacherId: user.teacherProfile?.id,
+      studentId: user.studentProfile?.id,
     };
 
     const accessToken = generateAccessToken(payload);
     const refreshToken = generateRefreshToken(payload);
 
-    // Lưu trữ refresh token
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
-    await prisma.refreshToken.create({
-      data: { token: refreshToken, userId: user.id, expiresAt },
-    });
+    // Ghi nhật ký kiểm toán đăng nhập
+    try {
+      await prisma.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'LOGIN',
+          entityType: 'User',
+          entityId: user.id,
+          ipAddress,
+          details: { email: user.email, role: user.role },
+        },
+      });
+    } catch {
+      // Bỏ qua lỗi audit nếu có
+    }
 
-    // Cập nhật thời gian đăng nhập gần nhất
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { lastLoginAt: new Date() },
-    });
-
-    // Ghi nhật ký kiểm toán
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        action: 'LOGIN',
-        entity: 'TaiKhoan',
-        entityId: user.id,
-        ipAddress,
-        description: `Người dùng ${user.email} đăng nhập hệ thống thành công`,
-      },
-    });
+    const displayName = user.teacherProfile?.fullName || user.studentProfile?.fullName || user.fullName;
 
     return {
       accessToken,
@@ -81,40 +68,42 @@ export class AuthService {
         id: user.id,
         email: user.email,
         role: user.role,
-        employeeId: user.employee?.id,
-        fullName: user.employee?.fullName,
+        fullName: displayName,
+        avatar: user.avatar,
+        teacherId: user.teacherProfile?.id,
+        studentId: user.studentProfile?.id,
+        teacherProfile: user.teacherProfile,
+        studentProfile: user.studentProfile,
       },
     };
   }
 
-  async logout(userId: string, refreshToken?: string) {
-    if (refreshToken) {
-      await prisma.refreshToken.deleteMany({ where: { token: refreshToken } });
+  async logout(userId: string) {
+    try {
+      await prisma.auditLog.create({
+        data: {
+          userId,
+          action: 'LOGOUT',
+          entityType: 'User',
+          entityId: userId,
+          details: { message: 'Đăng xuất thành công' },
+        },
+      });
+    } catch {
+      // Ignored
     }
-    await prisma.auditLog.create({
-      data: {
-        userId,
-        action: 'LOGOUT',
-        entity: 'TaiKhoan',
-        entityId: userId,
-        description: 'Người dùng đã đăng xuất khỏi hệ thống',
-      },
-    });
   }
 
   async refresh(token: string) {
     const payload = verifyRefreshToken(token);
-    const stored = await prisma.refreshToken.findUnique({
-      where: { token },
-    });
-    if (!stored || stored.expiresAt < new Date()) {
-      throw new AppError('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.', 401, 'TOKEN_HET_HAN');
-    }
-
     const user = await prisma.user.findUnique({
       where: { id: payload.id },
-      include: { employee: { select: { id: true } } },
+      include: {
+        teacherProfile: { select: { id: true } },
+        studentProfile: { select: { id: true } },
+      },
     });
+
     if (!user || !user.isActive) {
       throw new AppError('Tài khoản không tồn tại hoặc đã bị vô hiệu hóa.', 401, 'TAI_KHOAN_KHONG_HOP_LE');
     }
@@ -123,7 +112,8 @@ export class AuthService {
       id: user.id,
       email: user.email,
       role: user.role,
-      employeeId: user.employee?.id,
+      teacherId: user.teacherProfile?.id,
+      studentId: user.studentProfile?.id,
     };
     const accessToken = generateAccessToken(newPayload);
     return { accessToken };
@@ -135,24 +125,35 @@ export class AuthService {
       select: {
         id: true,
         email: true,
+        fullName: true,
+        avatar: true,
         role: true,
         isActive: true,
-        lastLoginAt: true,
         createdAt: true,
-        employee: {
+        teacherProfile: {
           select: {
             id: true,
-            employeeCode: true,
+            teacherCode: true,
             fullName: true,
+            title: true,
             phone: true,
-            avatarUrl: true,
-            status: true,
-            department: { select: { id: true, name: true } },
-            position: { select: { id: true, name: true } },
+            faculty: { select: { id: true, name: true, code: true } },
+          },
+        },
+        studentProfile: {
+          select: {
+            id: true,
+            studentCode: true,
+            fullName: true,
+            className: true,
+            major: true,
+            academicYear: true,
+            phone: true,
           },
         },
       },
     });
+
     if (!user) throw new AppError('Không tìm thấy thông tin tài khoản.', 404, 'KHONG_TIM_THAY');
     return user;
   }
@@ -171,9 +172,6 @@ export class AuthService {
       where: { id: userId },
       data: { passwordHash: newHash },
     });
-
-    // Vô hiệu hóa tất cả các phiên đăng nhập cũ để đảm bảo an toàn
-    await prisma.refreshToken.deleteMany({ where: { userId } });
   }
 
   static async hashPassword(password: string): Promise<string> {

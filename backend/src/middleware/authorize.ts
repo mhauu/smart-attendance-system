@@ -16,13 +16,13 @@ export function authorize(...roles: UserRole[]) {
   };
 }
 
-export function authorizeAdminOrManager(
+export function authorizeAdminOrTeacher(
   req: Request,
   res: Response,
   next: NextFunction
 ): void {
-  if (!req.user || !['ADMIN', 'MANAGER'].includes(req.user.role)) {
-    sendForbidden(res, 'Quyền truy cập yêu cầu vai trò QUẢN TRỊ VIÊN hoặc TRƯỞNG PHÒNG.');
+  if (!req.user || !['ADMIN', 'TEACHER'].includes(req.user.role)) {
+    sendForbidden(res, 'Quyền truy cập yêu cầu vai trò QUẢN TRỊ VIÊN hoặc GIẢNG VIÊN.');
     return;
   }
   next();

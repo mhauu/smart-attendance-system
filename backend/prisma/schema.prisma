@@ -1,5 +1,5 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// Prisma Schema for Student Attendance Management & Academic Analytics System
+// Hệ thống Quản lý Điểm danh Sinh viên & Phân tích Cảnh báo Học vụ
 
 generator client {
   provider = "prisma-client-js"
@@ -14,409 +14,261 @@ datasource db {
 // ─── ENUMS ─────────────────────────────────────────────────────────────────
 
 enum UserRole {
-  ADMIN
-  MANAGER
-  EMPLOYEE
-}
-
-enum EmployeeStatus {
-  ACTIVE
-  INACTIVE
-  SUSPENDED
-  TERMINATED
-}
-
-enum EmploymentType {
-  FULL_TIME
-  PART_TIME
-  CONTRACT
-  INTERN
-}
-
-enum Gender {
-  MALE
-  FEMALE
-  OTHER
+  ADMIN       // Quản trị viên / Phòng Đào tạo
+  TEACHER     // Giảng viên
+  STUDENT     // Sinh viên
 }
 
 enum AttendanceStatus {
-  PRESENT
-  LATE
-  ABSENT
-  LEAVE
-  EARLY_LEAVE
-  OVERTIME
-  INCOMPLETE
+  PRESENT           // Có mặt
+  LATE              // Đi trễ
+  EXCUSED_ABSENCE   // Vắng có phép
+  UNEXCUSED_ABSENCE // Vắng không phép
 }
 
-enum LeaveRequestStatus {
-  PENDING
-  APPROVED
-  REJECTED
-  CANCELLED
+enum SessionStatus {
+  SCHEDULED   // Đã lên lịch
+  IN_PROGRESS // Đang diễn ra
+  COMPLETED   // Đã hoàn thành điểm danh
+  CANCELLED   // Đã hủy / Nghỉ lễ
 }
 
-enum NotificationType {
-  CHECK_IN
-  CHECK_OUT
-  LATE
-  LEAVE_SUBMITTED
-  LEAVE_APPROVED
-  LEAVE_REJECTED
-  SHIFT_ASSIGNED
-  SYSTEM
+enum EnrollmentStatus {
+  STUDYING         // Đang học
+  PROHIBITED_EXAM  // Bị cấm thi (vắng quá quy định)
+  DROPPED          // Đã rút môn / Thôi học
 }
 
-enum AuditAction {
-  CREATE
-  UPDATE
-  DELETE
-  LOGIN
-  LOGOUT
-  APPROVE
-  REJECT
-  ASSIGN
-  CHECKIN
-  CHECKOUT
+enum WarningLevel {
+  YELLOW     // Nhắc nhở (vắng 1-2 buổi)
+  ORANGE     // Nguy cơ cao (sắp chạm ngưỡng cấm thi)
+  RED        // Bị cấm thi (vắng >= quy định)
+  DROP_RISK  // Nguy cơ bỏ học (nghỉ liên tiếp nhiều buổi)
 }
 
-// ─── USERS ─────────────────────────────────────────────────────────────────
+// ─── MODELS ────────────────────────────────────────────────────────────────
 
 model User {
-  id            String   @id @default(uuid())
-  email         String   @unique
-  passwordHash  String   @map("password_hash")
-  role          UserRole @default(EMPLOYEE)
-  isActive      Boolean  @default(true) @map("is_active")
-  lastLoginAt   DateTime? @map("last_login_at")
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id            String    @id @default(uuid())
+  email         String    @unique
+  passwordHash  String    @map("password_hash")
+  fullName      String    @map("full_name")
+  avatar        String?
+  role          UserRole  @default(STUDENT)
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  // Relations
-  employee      Employee?
-  notifications Notification[]
-  auditLogs     AuditLog[]
-  reviewedLeaves LeaveRequest[] @relation("LeaveReviewer")
-  refreshTokens  RefreshToken[]
+  teacherProfile Teacher?
+  studentProfile Student?
+  auditLogs      AuditLog[]
 
   @@map("users")
 }
 
-model RefreshToken {
-  id        String   @id @default(uuid())
-  token     String   @unique
-  userId    String   @map("user_id")
-  expiresAt DateTime @map("expires_at")
-  createdAt DateTime @default(now()) @map("created_at")
-
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@map("refresh_tokens")
-}
-
-// ─── DEPARTMENTS ────────────────────────────────────────────────────────────
-
-model Department {
+model Faculty {
   id          String    @id @default(uuid())
-  name        String    @unique
+  code        String    @unique // CNTT, KTPM, HTTT, DTVT...
+  name        String    // Khoa Công nghệ Thông tin
   description String?
-  managerId   String?   @map("manager_id")
-  isActive    Boolean   @default(true) @map("is_active")
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
-  // Relations
-  employees   Employee[]
+  teachers    Teacher[]
+  courses     Course[]
 
-  @@map("departments")
+  @@map("faculties")
 }
 
-// ─── POSITIONS ──────────────────────────────────────────────────────────────
+model Teacher {
+  id            String    @id @default(uuid())
+  teacherCode   String    @unique @map("teacher_code") // GV001
+  fullName      String    @map("full_name")
+  email         String    @unique
+  phone         String?
+  title         String?   // Thạc sĩ, Tiến sĩ, PGS...
+  facultyId     String?   @map("faculty_id")
+  userId        String?   @unique @map("user_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
-model Position {
+  faculty       Faculty?  @relation(fields: [facultyId], references: [id], onDelete: SetNull)
+  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  classSections ClassSection[]
+
+  @@map("teachers")
+}
+
+model Student {
+  id            String    @id @default(uuid())
+  studentCode   String    @unique @map("student_code") // SV210001
+  fullName      String    @map("full_name")
+  email         String    @unique
+  phone         String?
+  className     String    @map("class_name") // Lớp sinh hoạt: 21DTH01
+  major         String    // Chuyên ngành: Kỹ thuật phần mềm
+  academicYear  String    @map("academic_year") // Niên khóa: 2021-2025
+  userId        String?   @unique @map("user_id")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enrollments   Enrollment[]
+  attendanceRecords AttendanceRecord[]
+  earlyWarnings EarlyWarning[]
+
+  @@map("students")
+}
+
+model Course {
+  id                String    @id @default(uuid())
+  code              String    @unique // IT001, SE104...
+  name              String    // Tên môn học
+  credits           Int       @default(3) // Số tín chỉ
+  totalSessions     Int       @default(15) @map("total_sessions") // 15 tuần học
+  maxAbsentAllowed  Int       @default(3) @map("max_absent_allowed") // Vắng tối đa 3 buổi (20%)
+  facultyId         String?   @map("faculty_id")
+  description       String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  faculty           Faculty?  @relation(fields: [facultyId], references: [id], onDelete: SetNull)
+  classSections     ClassSection[]
+
+  @@map("courses")
+}
+
+model Semester {
   id          String    @id @default(uuid())
-  name        String
-  description String?
-  isActive    Boolean   @default(true) @map("is_active")
+  code        String    @unique // 2024_1, 2024_2
+  name        String    // Học kỳ 1 (2024 - 2025)
+  academicYear String   @map("academic_year") // 2024-2025
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime  @map("end_date")
+  isCurrent   Boolean   @default(false) @map("is_current")
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
-  // Relations
-  employees   Employee[]
+  classSections ClassSection[]
 
-  @@map("positions")
+  @@map("semesters")
 }
 
-// ─── EMPLOYEES ──────────────────────────────────────────────────────────────
-
-model Employee {
-  id             String         @id @default(uuid())
-  userId         String         @unique @map("user_id")
-  employeeCode   String         @unique @map("employee_code")
-  fullName       String         @map("full_name")
-  phone          String?
-  dateOfBirth    DateTime?      @map("date_of_birth") @db.Date
-  gender         Gender?
-  avatarUrl      String?        @map("avatar_url")
-  departmentId   String?        @map("department_id")
-  positionId     String?        @map("position_id")
-  hireDate       DateTime       @map("hire_date") @db.Date
-  employmentType EmploymentType @default(FULL_TIME) @map("employment_type")
-  status         EmployeeStatus @default(ACTIVE)
-  createdAt      DateTime       @default(now()) @map("created_at")
-  updatedAt      DateTime       @updatedAt @map("updated_at")
-
-  // Relations
-  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  department       Department?       @relation(fields: [departmentId], references: [id])
-  position         Position?         @relation(fields: [positionId], references: [id])
-  shiftAssignments EmployeeShift[]
-  locationAssignments EmployeeLocation[]
-  attendances      Attendance[]
-  leaveRequests    LeaveRequest[]
-  leaveBalances    LeaveBalance[]
-
-  @@index([departmentId])
-  @@index([status])
-  @@index([employeeCode])
-  @@map("employees")
-}
-
-// ─── SHIFTS ─────────────────────────────────────────────────────────────────
-
-model Shift {
-  id                 String   @id @default(uuid())
-  name               String
-  startTime          String   @map("start_time")   // "HH:MM" format, stored as string for simplicity
-  endTime            String   @map("end_time")     // "HH:MM" format
-  breakStart         String?  @map("break_start")  // "HH:MM" or null
-  breakEnd           String?  @map("break_end")    // "HH:MM" or null
-  gracePeriodMinutes Int      @default(10) @map("grace_period_minutes")
-  isActive           Boolean  @default(true) @map("is_active")
-  createdAt          DateTime @default(now()) @map("created_at")
-  updatedAt          DateTime @updatedAt @map("updated_at")
-
-  // Relations
-  employeeShifts EmployeeShift[]
-  attendances    Attendance[]
-
-  @@map("shifts")
-}
-
-// ─── EMPLOYEE SHIFT ASSIGNMENTS ─────────────────────────────────────────────
-
-model EmployeeShift {
+model ClassSection {
   id            String    @id @default(uuid())
-  employeeId    String    @map("employee_id")
-  shiftId       String    @map("shift_id")
-  effectiveFrom DateTime  @map("effective_from") @db.Date
-  effectiveTo   DateTime? @map("effective_to") @db.Date
-  isActive      Boolean   @default(true) @map("is_active")
+  sectionCode   String    @unique @map("section_code") // IT001.N11, SE104.O21
+  courseId      String    @map("course_id")
+  semesterId    String    @map("semester_id")
+  teacherId     String    @map("teacher_id")
+  room          String    // Phòng học: B1.02, A2-301
+  dayOfWeek     Int       @map("day_of_week") // 2 (Thứ Hai) -> 7 (Thứ Bảy), 8 (Chủ Nhật)
+  startPeriod   Int       @default(1) @map("start_period") // Tiết bắt đầu (1-10)
+  endPeriod     Int       @default(3) @map("end_period")   // Tiết kết thúc (1-10)
+  maxStudents   Int       @default(50) @map("max_students")
   createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  // Relations
-  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  shift    Shift    @relation(fields: [shiftId], references: [id])
+  course        Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  semester      Semester  @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  teacher       Teacher   @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  enrollments   Enrollment[]
+  sessions      AttendanceSession[]
+  earlyWarnings EarlyWarning[]
 
-  @@index([employeeId])
-  @@index([shiftId])
-  @@map("employee_shifts")
+  @@map("class_sections")
 }
 
-// ─── LOCATIONS (WORKPLACES) ─────────────────────────────────────────────────
+model Enrollment {
+  id              String            @id @default(uuid())
+  classSectionId  String            @map("class_section_id")
+  studentId       String            @map("student_id")
+  status          EnrollmentStatus  @default(STUDYING)
+  enrolledAt      DateTime          @default(now()) @map("enrolled_at")
+  notes           String?
 
-model Location {
-  id                  String   @id @default(uuid())
-  name                String
-  address             String
-  latitude            Decimal  @db.Decimal(10, 8)
-  longitude           Decimal  @db.Decimal(11, 8)
-  allowedRadiusMeters Int      @default(100) @map("allowed_radius_meters")
-  isActive            Boolean  @default(true) @map("is_active")
-  createdAt           DateTime @default(now()) @map("created_at")
-  updatedAt           DateTime @updatedAt @map("updated_at")
+  classSection    ClassSection      @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
+  student         Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
-  // Relations
-  employeeLocations EmployeeLocation[]
-  attendances       Attendance[]
-
-  @@map("locations")
+  @@unique([classSectionId, studentId])
+  @@map("enrollments")
 }
 
-// ─── EMPLOYEE LOCATION ASSIGNMENTS ──────────────────────────────────────────
+model AttendanceSession {
+  id              String            @id @default(uuid())
+  classSectionId  String            @map("class_section_id")
+  sessionNumber   Int               @map("session_number") // Tuần học k (1..15)
+  sessionDate     DateTime          @map("session_date")
+  topic           String?           // Nội dung bài học tuần k
+  status          SessionStatus     @default(SCHEDULED)
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
 
-model EmployeeLocation {
-  id            String    @id @default(uuid())
-  employeeId    String    @map("employee_id")
-  locationId    String    @map("location_id")
-  effectiveFrom DateTime  @map("effective_from") @db.Date
-  effectiveTo   DateTime? @map("effective_to") @db.Date
-  isActive      Boolean   @default(true) @map("is_active")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  classSection    ClassSection      @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
+  records         AttendanceRecord[]
 
-  // Relations
-  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  location Location @relation(fields: [locationId], references: [id])
-
-  @@index([employeeId])
-  @@map("employee_locations")
+  @@unique([classSectionId, sessionNumber])
+  @@map("attendance_sessions")
 }
 
-// ─── ATTENDANCE ─────────────────────────────────────────────────────────────
+model AttendanceRecord {
+  id            String            @id @default(uuid())
+  sessionId     String            @map("session_id")
+  studentId     String            @map("student_id")
+  status        AttendanceStatus  @default(PRESENT)
+  note          String?           // Lý do vắng, nghỉ có phép
+  markedAt      DateTime          @default(now()) @map("marked_at")
 
-model Attendance {
-  id                 String           @id @default(uuid())
-  employeeId         String           @map("employee_id")
-  shiftId            String           @map("shift_id")
-  locationId         String           @map("location_id")
-  workDate           DateTime         @map("work_date") @db.Date
-  checkIn            DateTime?        @map("check_in")
-  checkOut           DateTime?        @map("check_out")
-  checkInLatitude    Decimal?         @map("check_in_latitude") @db.Decimal(10, 8)
-  checkInLongitude   Decimal?         @map("check_in_longitude") @db.Decimal(11, 8)
-  checkInAccuracy    Decimal?         @map("check_in_accuracy") @db.Decimal(10, 2)
-  checkOutLatitude   Decimal?         @map("check_out_latitude") @db.Decimal(10, 8)
-  checkOutLongitude  Decimal?         @map("check_out_longitude") @db.Decimal(11, 8)
-  checkOutAccuracy   Decimal?         @map("check_out_accuracy") @db.Decimal(10, 2)
-  lateMinutes        Int              @default(0) @map("late_minutes")
-  earlyLeaveMinutes  Int              @default(0) @map("early_leave_minutes")
-  workingHours       Decimal          @default(0) @map("working_hours") @db.Decimal(5, 2)
-  overtimeHours      Decimal          @default(0) @map("overtime_hours") @db.Decimal(5, 2)
-  status             AttendanceStatus @default(INCOMPLETE)
-  notes              String?
-  createdAt          DateTime         @default(now()) @map("created_at")
-  updatedAt          DateTime         @updatedAt @map("updated_at")
+  session       AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student       Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
-  // Relations
-  employee Employee @relation(fields: [employeeId], references: [id])
-  shift    Shift    @relation(fields: [shiftId], references: [id])
-  location Location @relation(fields: [locationId], references: [id])
-
-  @@unique([employeeId, workDate])
-  @@index([employeeId])
-  @@index([workDate])
-  @@index([status])
-  @@index([locationId])
-  @@map("attendance")
+  @@unique([sessionId, studentId])
+  @@map("attendance_records")
 }
 
-// ─── LEAVE TYPES ────────────────────────────────────────────────────────────
+// Module Cảnh báo sớm (Early Warning System): Nghỉ n lần tại thời điểm tuần k
+model EarlyWarning {
+  id              String        @id @default(uuid())
+  studentId       String        @map("student_id")
+  classSectionId  String        @map("class_section_id")
+  weekNumber      Int           @map("week_number")    // Tuần k phát sinh cảnh báo
+  absentCount     Int           @map("absent_count")   // n số buổi đã vắng tính đến tuần k
+  totalSessions   Int           @map("total_sessions") // Tổng số buổi (15)
+  warningLevel    WarningLevel  @default(YELLOW) @map("warning_level")
+  reason          String        // Lý do: "Đã vắng 2 buổi tại tuần 5 (nguy cơ cấm thi)", "Vắng 3 buổi liên tiếp (nguy cơ bỏ học)"
+  isResolved      Boolean       @default(false) @map("is_resolved")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
 
-model LeaveType {
-  id                 String   @id @default(uuid())
-  name               String   @unique
-  defaultDaysPerYear Int      @default(0) @map("default_days_per_year")
-  isPaid             Boolean  @default(true) @map("is_paid")
-  isActive           Boolean  @default(true) @map("is_active")
-  createdAt          DateTime @default(now()) @map("created_at")
+  student         Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classSection    ClassSection  @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
 
-  // Relations
-  leaveRequests LeaveRequest[]
-  leaveBalances LeaveBalance[]
-
-  @@map("leave_types")
+  @@unique([studentId, classSectionId, weekNumber])
+  @@map("early_warnings")
 }
 
-// ─── LEAVE BALANCES ──────────────────────────────────────────────────────────
+model WarningRuleConfig {
+  id                    String    @id @default(uuid())
+  name                  String    @default("Quy chế đào tạo chuẩn")
+  maxAbsentPercent      Float     @default(20.0) @map("max_absent_percent") // Vắng >= 20% -> Cấm thi
+  consecutiveAbsentMax  Int       @default(3) @map("consecutive_absent_max") // Nghỉ 3 tuần liên tiếp -> Cảnh báo bỏ học
+  midtermCheckpointWeek Int       @default(7) @map("midterm_checkpoint_week") // Tuần k mốc giữa kỳ
+  midtermMaxAbsent      Int       @default(2) @map("midterm_max_absent")     // Đến tuần k mà vắng >= n -> Báo động vàng/cam
+  updatedAt             DateTime  @updatedAt @map("updated_at")
 
-model LeaveBalance {
-  id           String   @id @default(uuid())
-  employeeId   String   @map("employee_id")
-  leaveTypeId  String   @map("leave_type_id")
-  year         Int
-  totalDays    Int      @default(0) @map("total_days")
-  usedDays     Decimal  @default(0) @map("used_days") @db.Decimal(5, 1)
-  pendingDays  Decimal  @default(0) @map("pending_days") @db.Decimal(5, 1)
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
-
-  // Relations
-  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  leaveType LeaveType @relation(fields: [leaveTypeId], references: [id])
-
-  @@unique([employeeId, leaveTypeId, year])
-  @@map("leave_balances")
+  @@map("warning_rule_configs")
 }
-
-// ─── LEAVE REQUESTS ──────────────────────────────────────────────────────────
-
-model LeaveRequest {
-  id               String             @id @default(uuid())
-  employeeId       String             @map("employee_id")
-  leaveTypeId      String             @map("leave_type_id")
-  startDate        DateTime           @map("start_date") @db.Date
-  endDate          DateTime           @map("end_date") @db.Date
-  totalDays        Decimal            @map("total_days") @db.Decimal(5, 1)
-  reason           String
-  status           LeaveRequestStatus @default(PENDING)
-  reviewedBy       String?            @map("reviewed_by")
-  rejectionReason  String?            @map("rejection_reason")
-  reviewedAt       DateTime?          @map("reviewed_at")
-  createdAt        DateTime           @default(now()) @map("created_at")
-  updatedAt        DateTime           @updatedAt @map("updated_at")
-
-  // Relations
-  employee  Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  leaveType LeaveType @relation(fields: [leaveTypeId], references: [id])
-  reviewer  User?     @relation("LeaveReviewer", fields: [reviewedBy], references: [id])
-
-  @@index([employeeId])
-  @@index([status])
-  @@index([startDate, endDate])
-  @@map("leave_requests")
-}
-
-// ─── NOTIFICATIONS ───────────────────────────────────────────────────────────
-
-model Notification {
-  id        String           @id @default(uuid())
-  userId    String           @map("user_id")
-  title     String
-  message   String
-  type      NotificationType @default(SYSTEM)
-  isRead    Boolean          @default(false) @map("is_read")
-  readAt    DateTime?        @map("read_at")
-  createdAt DateTime         @default(now()) @map("created_at")
-
-  // Relations
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@index([isRead])
-  @@map("notifications")
-}
-
-// ─── AUDIT LOGS ─────────────────────────────────────────────────────────────
 
 model AuditLog {
-  id          String      @id @default(uuid())
-  userId      String?     @map("user_id")
-  action      AuditAction
-  entity      String
-  entityId    String?     @map("entity_id")
-  oldValues   Json?       @map("old_values")
-  newValues   Json?       @map("new_values")
-  ipAddress   String?     @map("ip_address")
-  description String?
-  createdAt   DateTime    @default(now()) @map("created_at")
+  id          String    @id @default(uuid())
+  userId      String?   @map("user_id")
+  action      String    // ATTENDANCE_MARKED, WARNING_TRIGGERED, STATUS_CHANGED...
+  entityType  String    @map("entity_type")
+  entityId    String?   @map("entity_id")
+  details     Json?
+  ipAddress   String?   @map("ip_address")
+  createdAt   DateTime  @default(now()) @map("created_at")
 
-  // Relations
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user        User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  @@index([userId])
-  @@index([entity])
-  @@index([createdAt])
   @@map("audit_logs")
-}
-
-// ─── SYSTEM SETTINGS ─────────────────────────────────────────────────────────
-
-model SystemSetting {
-  id          String   @id @default(uuid())
-  key         String   @unique
-  value       String
-  description String?
-  updatedAt   DateTime @updatedAt @map("updated_at")
-
-  @@map("system_settings")
 }

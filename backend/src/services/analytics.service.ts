@@ -1,326 +1,353 @@
 import { prisma } from '../lib/prisma';
-import { startOfDay, endOfDay, subDays, format } from 'date-fns';
-
-interface DateRange {
-  startDate?: string;
-  endDate?: string;
-  departmentId?: string;
-  employeeId?: string;
-  locationId?: string;
-}
+import { AttendanceStatus } from '@prisma/client';
 
 export class AnalyticsService {
-  /**
-   * Tổng quan Bảng điều khiển Quản trị viên / Trưởng phòng (100% dữ liệu thật từ DB)
-   */
-  async getDashboardSummary() {
-    const today = new Date();
-    const todayStart = startOfDay(today);
-    const todayEnd = endOfDay(today);
-
+  // 1. Tổng quan KPI Học vụ & Chuyên cần
+  async getOverviewKpis() {
     const [
-      totalEmployees,
-      activeEmployees,
-      todayAttendance,
-      pendingLeaves,
+      totalStudents,
+      totalTeachers,
+      totalClasses,
+      totalCourses,
+      totalRecords,
+      presentRecords,
+      lateRecords,
+      absentRecords,
+      excusedRecords,
+      atRiskCount,
+      prohibitedCount,
     ] = await Promise.all([
-      prisma.employee.count(),
-      prisma.employee.count({ where: { status: 'ACTIVE' } }),
-      prisma.attendance.findMany({
-        where: { workDate: { gte: todayStart, lte: todayEnd } },
-        include: { employee: { select: { department: { select: { name: true } } } } },
-      }),
-      prisma.leaveRequest.count({ where: { status: 'PENDING' } }),
+      prisma.student.count(),
+      prisma.teacher.count(),
+      prisma.classSection.count(),
+      prisma.course.count(),
+      prisma.attendanceRecord.count(),
+      prisma.attendanceRecord.count({ where: { status: AttendanceStatus.PRESENT } }),
+      prisma.attendanceRecord.count({ where: { status: AttendanceStatus.LATE } }),
+      prisma.attendanceRecord.count({ where: { status: AttendanceStatus.UNEXCUSED_ABSENCE } }),
+      prisma.attendanceRecord.count({ where: { status: AttendanceStatus.EXCUSED_ABSENCE } }),
+      prisma.earlyWarning.count({ where: { warningLevel: 'ORANGE', isResolved: false } }),
+      prisma.earlyWarning.count({ where: { warningLevel: 'RED', isResolved: false } }),
     ]);
 
-    const present = todayAttendance.filter((a) =>
-      ['PRESENT', 'LATE', 'EARLY_LEAVE', 'OVERTIME'].includes(a.status)
-    ).length;
-    const late = todayAttendance.filter((a) => a.lateMinutes > 0).length;
-    const onLeave = await prisma.leaveRequest.count({
-      where: {
-        status: 'APPROVED',
-        startDate: { lte: today },
-        endDate: { gte: today },
-      },
-    });
-    const absent = Math.max(0, activeEmployees - present - onLeave);
+    const attendanceRate = totalRecords > 0
+      ? Number((((presentRecords + lateRecords) / totalRecords) * 100).toFixed(1))
+      : 100;
 
-    const totalWorkingHours = todayAttendance
-      .filter((a) => a.checkOut)
-      .reduce((sum, a) => sum + Number(a.workingHours), 0);
+    const absentRate = totalRecords > 0
+      ? Number(((absentRecords / totalRecords) * 100).toFixed(1))
+      : 0;
 
-    const totalOvertimeHours = todayAttendance.reduce(
-      (sum, a) => sum + Number(a.overtimeHours),
-      0
-    );
+    const lateRate = totalRecords > 0
+      ? Number(((lateRecords / totalRecords) * 100).toFixed(1))
+      : 0;
 
     return {
-      totalEmployees,
-      activeEmployees,
-      present,
-      late,
-      absent,
-      onLeave,
-      pendingLeaves,
-      attendanceRate:
-        activeEmployees > 0
-          ? Math.round((present / activeEmployees) * 1000) / 10
-          : 0,
-      lateRate:
-        present > 0 ? Math.round((late / present) * 1000) / 10 : 0,
-      averageWorkingHours:
-        present > 0
-          ? Math.round((totalWorkingHours / present) * 100) / 100
-          : 0,
-      totalOvertimeHours: Math.round(totalOvertimeHours * 100) / 100,
+      totalStudents,
+      totalTeachers,
+      totalClasses,
+      totalCourses,
+      attendanceRate,
+      absentRate,
+      lateRate,
+      atRiskCount,
+      prohibitedCount,
+      totalRecords,
     };
   }
 
-  /**
-   * Biểu đồ đường xu hướng chấm công theo chuỗi thời gian
-   */
-  async getAttendanceTrend(days = 30, filters: DateRange = {}) {
-    const endDate = filters.endDate ? new Date(filters.endDate) : new Date();
-    const startDate = filters.startDate
-      ? new Date(filters.startDate)
-      : subDays(endDate, days - 1);
-
-    const where: any = {
-      workDate: { gte: startDate, lte: endDate },
-    };
-    if (filters.departmentId) {
-      where.employee = { departmentId: filters.departmentId };
-    }
-    if (filters.employeeId) where.employeeId = filters.employeeId;
-
-    const records = await prisma.attendance.groupBy({
-      by: ['workDate', 'status'],
-      where,
-      _count: { status: true },
-      orderBy: { workDate: 'asc' },
-    });
-
-    const dateMap: Record<
-      string,
-      { date: string; present: number; late: number; absent: number; leave: number }
-    > = {};
-
-    records.forEach((r) => {
-      const dateStr = format(r.workDate, 'yyyy-MM-dd');
-      if (!dateMap[dateStr]) {
-        dateMap[dateStr] = { date: dateStr, present: 0, late: 0, absent: 0, leave: 0 };
-      }
-      if (['PRESENT', 'EARLY_LEAVE', 'OVERTIME'].includes(r.status)) {
-        dateMap[dateStr].present += r._count.status;
-      } else if (r.status === 'LATE') {
-        dateMap[dateStr].late += r._count.status;
-        dateMap[dateStr].present += r._count.status;
-      } else if (r.status === 'ABSENT') {
-        dateMap[dateStr].absent += r._count.status;
-      } else if (r.status === 'LEAVE') {
-        dateMap[dateStr].leave += r._count.status;
-      }
-    });
-
-    return Object.values(dateMap).sort((a, b) => a.date.localeCompare(b.date));
-  }
-
-  /**
-   * Phân tích số liệu tổng hợp theo từng Phòng ban
-   */
-  async getDepartmentAnalytics(filters: DateRange = {}) {
-    const endDate = filters.endDate ? new Date(filters.endDate) : new Date();
-    const startDate = filters.startDate ? new Date(filters.startDate) : subDays(endDate, 29);
-
-    const departments = await prisma.department.findMany({
-      where: { isActive: true },
+  // 2. Phân tích: MÔN HỌC CÓ VẤN ĐỀ (Problematic Courses)
+  async getProblematicCourses() {
+    const courses = await prisma.course.findMany({
       include: {
-        employees: {
-          where: { status: 'ACTIVE' },
-          select: {
-            id: true,
-            attendances: {
-              where: { workDate: { gte: startDate, lte: endDate } },
-              select: {
-                status: true,
-                lateMinutes: true,
-                workingHours: true,
-                overtimeHours: true,
-              },
+        classSections: {
+          include: {
+            sessions: {
+              where: { status: 'COMPLETED' },
+              include: { records: true },
             },
+            earlyWarnings: {
+              where: { warningLevel: 'RED' },
+            },
+            enrollments: true,
           },
         },
       },
     });
 
-    return departments.map((dept) => {
-      const allAttendance = dept.employees.flatMap((e) => e.attendances);
-      const workingDays = allAttendance.length;
-      const present = allAttendance.filter((a) =>
-        ['PRESENT', 'LATE', 'EARLY_LEAVE', 'OVERTIME'].includes(a.status)
-      ).length;
-      const late = allAttendance.filter((a) => a.lateMinutes > 0).length;
-      const absent = allAttendance.filter((a) => a.status === 'ABSENT').length;
-      const totalWorkingHours = allAttendance.reduce(
-        (sum, a) => sum + Number(a.workingHours),
-        0
-      );
-      const totalOvertimeHours = allAttendance.reduce(
-        (sum, a) => sum + Number(a.overtimeHours),
-        0
-      );
+    const result = courses.map((course) => {
+      let totalRecords = 0;
+      let presentCount = 0;
+      let lateCount = 0;
+      let absentCount = 0;
+      let totalEnrollments = 0;
+      let totalProhibited = 0;
+
+      for (const section of course.classSections) {
+        totalEnrollments += section.enrollments.length;
+        totalProhibited += section.earlyWarnings.length;
+
+        for (const session of section.sessions) {
+          for (const rec of session.records) {
+            totalRecords++;
+            if (rec.status === AttendanceStatus.PRESENT) presentCount++;
+            else if (rec.status === AttendanceStatus.LATE) lateCount++;
+            else if (rec.status === AttendanceStatus.UNEXCUSED_ABSENCE) absentCount++;
+          }
+        }
+      }
+
+      const absentRate = totalRecords > 0 ? Number(((absentCount / totalRecords) * 100).toFixed(1)) : 0;
+      const lateRate = totalRecords > 0 ? Number(((lateCount / totalRecords) * 100).toFixed(1)) : 0;
+      const attendanceRate = totalRecords > 0 ? Number((((presentCount + lateCount) / totalRecords) * 100).toFixed(1)) : 100;
+
+      // Đánh giá mức độ cảnh báo của môn học
+      let status = 'TỐT';
+      let issueTag = 'Bình thường';
+      let recommendation = 'Duy trì phương pháp giảng dạy hiện tại.';
+
+      if (absentRate >= 15 || totalProhibited >= 2) {
+        status = 'CẢNH BÁO CAO';
+        issueTag = 'Tỷ lệ vắng & cấm thi cao bất thường';
+        recommendation = 'Môn học có độ khó cao hoặc bài tập quá tải. Khoa cần rà soát đề cương hoặc điều chỉnh ca học.';
+      } else if (absentRate >= 10 || lateRate >= 15) {
+        status = 'CẦN CHÚ Ý';
+        issueTag = 'Tỷ lệ đi trễ & vắng rải rác';
+        recommendation = 'Nhắc nhở giảng viên điểm danh chặt chẽ đầu giờ và kiểm tra ca học.';
+      }
 
       return {
-        id: dept.id,
-        name: dept.name,
-        employeeCount: dept.employees.length,
-        workingDays,
-        present,
-        late,
-        absent,
-        attendanceRate: workingDays > 0 ? Math.round((present / workingDays) * 1000) / 10 : 0,
-        lateRate: workingDays > 0 ? Math.round((late / workingDays) * 1000) / 10 : 0,
-        absenceRate: workingDays > 0 ? Math.round((absent / workingDays) * 1000) / 10 : 0,
-        averageWorkingHours:
-          present > 0 ? Math.round((totalWorkingHours / present) * 100) / 100 : 0,
-        totalOvertimeHours: Math.round(totalOvertimeHours * 100) / 100,
+        courseId: course.id,
+        code: course.code,
+        name: course.name,
+        credits: course.credits,
+        totalClasses: course.classSections.length,
+        totalEnrollments,
+        totalProhibited,
+        attendanceRate,
+        absentRate,
+        lateRate,
+        status,
+        issueTag,
+        recommendation,
+      };
+    });
+
+    // Sắp xếp môn học có tỷ lệ vắng cao nhất lên đầu
+    return result.sort((a, b) => b.absentRate - a.absentRate);
+  }
+
+  // 3. Phân tích: GIẢNG VIÊN & LỚP HỌC CÓ VẤN ĐỀ (Problematic Teachers & Classes)
+  async getProblematicTeachersAndClasses() {
+    const classSections = await prisma.classSection.findMany({
+      include: {
+        course: true,
+        teacher: true,
+        sessions: {
+          where: { status: 'COMPLETED' },
+          include: { records: true },
+          orderBy: { sessionNumber: 'asc' },
+        },
+        enrollments: true,
+        earlyWarnings: true,
+      },
+    });
+
+    const result = classSections.map((section) => {
+      let totalRecords = 0;
+      let presentCount = 0;
+      let absentCount = 0;
+      let lateCount = 0;
+
+      // Phân tích diễn biến giữa nửa đầu (tuần 1-5) và nửa sau (tuần 6-10)
+      let earlyAbsentCount = 0;
+      let lateAbsentCount = 0;
+
+      for (const s of section.sessions) {
+        for (const r of s.records) {
+          totalRecords++;
+          if (r.status === AttendanceStatus.PRESENT) presentCount++;
+          else if (r.status === AttendanceStatus.LATE) lateCount++;
+          else if (r.status === AttendanceStatus.UNEXCUSED_ABSENCE) {
+            absentCount++;
+            if (s.sessionNumber <= 5) earlyAbsentCount++;
+            else lateAbsentCount++;
+          }
+        }
+      }
+
+      const absentRate = totalRecords > 0 ? Number(((absentCount / totalRecords) * 100).toFixed(1)) : 0;
+      const attendanceRate = totalRecords > 0 ? Number((((presentCount + lateCount) / totalRecords) * 100).toFixed(1)) : 100;
+      const prohibitedCount = section.earlyWarnings.filter((w) => w.warningLevel === 'RED').length;
+      const atRiskCount = section.earlyWarnings.filter((w) => w.warningLevel === 'ORANGE').length;
+
+      // Phát hiện xu hướng bỏ học sau giữa kỳ (Midterm drop-off)
+      const hasMidtermDropOff = lateAbsentCount > earlyAbsentCount * 1.8 && lateAbsentCount >= 5;
+
+      let diagnosis = 'Lớp học ổn định, chuyên cần tốt.';
+      let issueLevel = 'NORMAL';
+
+      if (absentRate >= 18 || prohibitedCount >= 2) {
+        issueLevel = 'HIGH';
+        diagnosis = `Lớp có tỷ lệ vắng báo động (${absentRate}%), có ${prohibitedCount} SV cấm thi.`;
+      } else if (hasMidtermDropOff) {
+        issueLevel = 'WARNING';
+        diagnosis = 'Tỷ lệ vắng tăng đột biến từ tuần 6 trở đi (sinh viên chán nản hoặc bỏ môn sau giữa kỳ).';
+      }
+
+      return {
+        classSectionId: section.id,
+        sectionCode: section.sectionCode,
+        courseName: section.course.name,
+        courseCode: section.course.code,
+        teacherName: section.teacher.fullName,
+        teacherCode: section.teacher.teacherCode,
+        room: section.room,
+        dayOfWeek: section.dayOfWeek,
+        startPeriod: section.startPeriod,
+        totalStudents: section.enrollments.length,
+        attendanceRate,
+        absentRate,
+        prohibitedCount,
+        atRiskCount,
+        hasMidtermDropOff,
+        issueLevel,
+        diagnosis,
+      };
+    });
+
+    return result.sort((a, b) => b.absentRate - a.absentRate);
+  }
+
+  // 4. Xu thế chuyên cần theo từng Tuần học (Tuần 1 đến Tuần 15)
+  async getAttendanceTrendOverWeeks() {
+    const sessions = await prisma.attendanceSession.findMany({
+      where: { status: 'COMPLETED' },
+      include: { records: true },
+      orderBy: { sessionNumber: 'asc' },
+    });
+
+    const weeklyMap: Record<number, { present: number; late: number; absent: number; excused: number; total: number }> = {};
+
+    for (const session of sessions) {
+      const week = session.sessionNumber;
+      if (!weeklyMap[week]) {
+        weeklyMap[week] = { present: 0, late: 0, absent: 0, excused: 0, total: 0 };
+      }
+
+      for (const rec of session.records) {
+        weeklyMap[week].total++;
+        if (rec.status === AttendanceStatus.PRESENT) weeklyMap[week].present++;
+        else if (rec.status === AttendanceStatus.LATE) weeklyMap[week].late++;
+        else if (rec.status === AttendanceStatus.UNEXCUSED_ABSENCE) weeklyMap[week].absent++;
+        else if (rec.status === AttendanceStatus.EXCUSED_ABSENCE) weeklyMap[week].excused++;
+      }
+    }
+
+    const weeks = Object.keys(weeklyMap)
+      .map(Number)
+      .sort((a, b) => a - b);
+
+    return weeks.map((week) => {
+      const data = weeklyMap[week];
+      const attendanceRate = data.total > 0 ? Number((((data.present + data.late) / data.total) * 100).toFixed(1)) : 100;
+      const absentRate = data.total > 0 ? Number(((data.absent / data.total) * 100).toFixed(1)) : 0;
+      const lateRate = data.total > 0 ? Number(((data.late / data.total) * 100).toFixed(1)) : 0;
+
+      return {
+        week: `Tuần ${week}`,
+        weekNumber: week,
+        attendanceRate,
+        absentRate,
+        lateRate,
+        totalRecords: data.total,
       };
     });
   }
 
-  /**
-   * Phân tích chỉ số chi tiết cho một nhân viên cụ thể
-   */
-  async getEmployeeAnalytics(employeeId: string, filters: DateRange = {}) {
-    const endDate = filters.endDate ? new Date(filters.endDate) : new Date();
-    const startDate = filters.startDate ? new Date(filters.startDate) : subDays(endDate, 29);
-
-    const records = await prisma.attendance.findMany({
-      where: {
-        employeeId,
-        workDate: { gte: startDate, lte: endDate },
+  // 5. Phân tích theo Ca học & Ngày trong tuần (Time Slot Impact)
+  async getTimeSlotAnalysis() {
+    const classSections = await prisma.classSection.findMany({
+      include: {
+        sessions: {
+          where: { status: 'COMPLETED' },
+          include: { records: true },
+        },
       },
-      orderBy: { workDate: 'asc' },
     });
 
-    const workingDays = records.length;
-    const present = records.filter((r) =>
-      ['PRESENT', 'LATE', 'EARLY_LEAVE', 'OVERTIME'].includes(r.status)
-    ).length;
-    const late = records.filter((r) => r.lateMinutes > 0).length;
-    const absent = records.filter((r) => r.status === 'ABSENT').length;
-    const leave = records.filter((r) => r.status === 'LEAVE').length;
-    const totalWorkingHours = records.reduce((sum, r) => sum + Number(r.workingHours), 0);
-    const totalOvertimeHours = records.reduce((sum, r) => sum + Number(r.overtimeHours), 0);
-    const totalLateMinutes = records.reduce((sum, r) => sum + r.lateMinutes, 0);
+    // Nhóm theo ngày trong tuần: Thứ 2 đến Thứ 7
+    const dayMap: Record<number, { total: number; absent: number; late: number }> = {
+      2: { total: 0, absent: 0, late: 0 },
+      3: { total: 0, absent: 0, late: 0 },
+      4: { total: 0, absent: 0, late: 0 },
+      5: { total: 0, absent: 0, late: 0 },
+      6: { total: 0, absent: 0, late: 0 },
+      7: { total: 0, absent: 0, late: 0 },
+    };
 
-    const dailyData = records.map((r) => ({
-      date: format(r.workDate, 'yyyy-MM-dd'),
-      workingHours: Number(r.workingHours),
-      lateMinutes: r.lateMinutes,
-      overtimeHours: Number(r.overtimeHours),
-      status: r.status,
-    }));
+    // Nhóm theo ca học: Ca sáng (Tiết 1-3), Ca trưa (Tiết 4-6), Ca chiều (Tiết 7-9)
+    const slotMap: Record<string, { total: number; absent: number; late: number }> = {
+      'Sáng sớm (Tiết 1-3)': { total: 0, absent: 0, late: 0 },
+      'Giữa trưa (Tiết 4-6)': { total: 0, absent: 0, late: 0 },
+      'Chiều muộn (Tiết 7-9)': { total: 0, absent: 0, late: 0 },
+    };
+
+    for (const cs of classSections) {
+      let slotKey = 'Sáng sớm (Tiết 1-3)';
+      if (cs.startPeriod >= 4 && cs.startPeriod <= 6) slotKey = 'Giữa trưa (Tiết 4-6)';
+      else if (cs.startPeriod >= 7) slotKey = 'Chiều muộn (Tiết 7-9)';
+
+      for (const s of cs.sessions) {
+        for (const r of s.records) {
+          if (dayMap[cs.dayOfWeek]) {
+            dayMap[cs.dayOfWeek].total++;
+            if (r.status === AttendanceStatus.UNEXCUSED_ABSENCE) dayMap[cs.dayOfWeek].absent++;
+            if (r.status === AttendanceStatus.LATE) dayMap[cs.dayOfWeek].late++;
+          }
+
+          slotMap[slotKey].total++;
+          if (r.status === AttendanceStatus.UNEXCUSED_ABSENCE) slotMap[slotKey].absent++;
+          if (r.status === AttendanceStatus.LATE) slotMap[slotKey].late++;
+        }
+      }
+    }
+
+    const dayLabels: Record<number, string> = {
+      2: 'Thứ Hai',
+      3: 'Thứ Ba',
+      4: 'Thứ Tư',
+      5: 'Thứ Năm',
+      6: 'Thứ Sáu',
+      7: 'Thứ Bảy',
+    };
+
+    const days = Object.keys(dayMap).map((d) => {
+      const dayNum = Number(d);
+      const data = dayMap[dayNum];
+      const absentRate = data.total > 0 ? Number(((data.absent / data.total) * 100).toFixed(1)) : 0;
+      return {
+        day: dayLabels[dayNum] || `Thứ ${dayNum}`,
+        absentRate,
+        total: data.total,
+      };
+    });
+
+    const slots = Object.keys(slotMap).map((slotName) => {
+      const data = slotMap[slotName];
+      const absentRate = data.total > 0 ? Number(((data.absent / data.total) * 100).toFixed(1)) : 0;
+      const lateRate = data.total > 0 ? Number(((data.late / data.total) * 100).toFixed(1)) : 0;
+      return {
+        slot: slotName,
+        absentRate,
+        lateRate,
+        total: data.total,
+      };
+    });
 
     return {
-      workingDays,
-      present,
-      late,
-      absent,
-      leave,
-      attendanceRate: workingDays > 0 ? Math.round((present / workingDays) * 1000) / 10 : 0,
-      lateRate: workingDays > 0 ? Math.round((late / workingDays) * 1000) / 10 : 0,
-      absenceRate: workingDays > 0 ? Math.round((absent / workingDays) * 1000) / 10 : 0,
-      averageWorkingHours: present > 0 ? Math.round((totalWorkingHours / present) * 100) / 100 : 0,
-      totalOvertimeHours: Math.round(totalOvertimeHours * 100) / 100,
-      averageLateMinutes: late > 0 ? Math.round(totalLateMinutes / late) : 0,
-      dailyData,
+      days,
+      slots,
     };
-  }
-
-  /**
-   * Tự động sinh nhận định thông minh (Insights) thuần Việt từ dữ liệu tổng hợp
-   */
-  async getInsights(filters: DateRange = {}) {
-    const endDate = filters.endDate ? new Date(filters.endDate) : new Date();
-    const startDate = filters.startDate ? new Date(filters.startDate) : subDays(endDate, 29);
-
-    const records = await prisma.attendance.findMany({
-      where: {
-        workDate: { gte: startDate, lte: endDate },
-        ...(filters.departmentId ? { employee: { departmentId: filters.departmentId } } : {}),
-      },
-      include: {
-        employee: { select: { department: { select: { name: true } } } },
-      },
-    });
-
-    const insights: string[] = [];
-
-    if (records.length === 0) {
-      return ['Chưa đủ dữ liệu chấm công để kết xuất nhận định thống kê cho kỳ này.'];
-    }
-
-    // Nhận định về tỷ lệ chuyên cần
-    const present = records.filter((r) =>
-      ['PRESENT', 'LATE', 'EARLY_LEAVE', 'OVERTIME'].includes(r.status)
-    ).length;
-    const attendanceRate = Math.round((present / records.length) * 1000) / 10;
-    insights.push(`Tỷ lệ chuyên cần toàn doanh nghiệp trong giai đoạn này đạt ${attendanceRate}%.`);
-
-    // Nhận định về ngày trong tuần có số ca đi trễ cao nhất
-    const lateByDay: Record<string, number> = {
-      'Thứ Hai': 0, 'Thứ Ba': 0, 'Thứ Tư': 0, 'Thứ Năm': 0, 'Thứ Sáu': 0,
-    };
-    const dayNames = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-    records.filter((r) => r.lateMinutes > 0).forEach((r) => {
-      const day = dayNames[r.workDate.getDay()];
-      if (lateByDay[day] !== undefined) lateByDay[day]++;
-    });
-
-    const maxLateDay = Object.entries(lateByDay).reduce(
-      (max, [day, count]) => (count > max.count ? { day, count } : max),
-      { day: '', count: 0 }
-    );
-    if (maxLateDay.count > 0) {
-      insights.push(
-        `${maxLateDay.day} là ngày có tần suất nhân viên đi trễ cao nhất (${maxLateDay.count} lượt vi phạm).`
-      );
-    }
-
-    // Nhận định về số giờ làm việc trung bình
-    const totalWH = records.reduce((sum, r) => sum + Number(r.workingHours), 0);
-    const avgWH = present > 0 ? Math.round((totalWH / present) * 100) / 100 : 0;
-    if (avgWH > 0) {
-      insights.push(`Thời gian làm việc thực tế trung bình mỗi ngày đạt ${avgWH} giờ/nhân viên.`);
-    }
-
-    // Nhận định về tăng ca
-    const totalOT = records.reduce((sum, r) => sum + Number(r.overtimeHours), 0);
-    if (totalOT > 0) {
-      insights.push(`Tổng số giờ làm thêm (tăng ca ngoài giờ) trong kỳ là ${Math.round(totalOT * 100) / 100} giờ.`);
-    }
-
-    return insights;
-  }
-
-  /**
-   * Phân bổ trạng thái chấm công cho biểu đồ tròn (Donut / Pie Chart)
-   */
-  async getStatusDistribution(filters: DateRange = {}) {
-    const endDate = filters.endDate ? new Date(filters.endDate) : new Date();
-    const startDate = filters.startDate ? new Date(filters.startDate) : subDays(endDate, 29);
-
-    const result = await prisma.attendance.groupBy({
-      by: ['status'],
-      where: {
-        workDate: { gte: startDate, lte: endDate },
-        ...(filters.departmentId ? { employee: { departmentId: filters.departmentId } } : {}),
-      },
-      _count: { status: true },
-    });
-
-    return result.map((r) => ({ status: r.status, count: r._count.status }));
   }
 }

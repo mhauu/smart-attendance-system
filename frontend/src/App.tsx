@@ -1,21 +1,32 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './stores/authStore';
 import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
-
-// Pages
+import { LoadingSpinner } from './components/LoadingSpinner';
 import { LoginPage } from './pages/LoginPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { AttendancePage } from './pages/AttendancePage';
-import { EmployeeListPage } from './pages/EmployeeListPage';
-import { ShiftManagementPage } from './pages/ShiftManagementPage';
-import { WorkplaceManagementPage } from './pages/WorkplaceManagementPage';
-import { DepartmentManagementPage } from './pages/DepartmentManagementPage';
-import { LeaveManagementPage } from './pages/LeaveManagementPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { AuditLogsPage } from './pages/AuditLogsPage';
+
+const DashboardPage = React.lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const AttendancePage = React.lazy(() =>
+  import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage }))
+);
+const WarningsPage = React.lazy(() =>
+  import('./pages/WarningsPage').then((m) => ({ default: m.WarningsPage }))
+);
+const ClassesPage = React.lazy(() =>
+  import('./pages/ClassesPage').then((m) => ({ default: m.ClassesPage }))
+);
+const StudentListPage = React.lazy(() =>
+  import('./pages/StudentListPage').then((m) => ({ default: m.StudentListPage }))
+);
+const AnalyticsPage = React.lazy(() =>
+  import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
+);
+const ReportsPage = React.lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
+);
 
 export const App: React.FC = () => {
   const { loadUser } = useAuthStore();
@@ -26,38 +37,33 @@ export const App: React.FC = () => {
 
   return (
     <BrowserRouter>
-      <Routes>
-        {/* Public Routes */}
-        <Route path="/login" element={<LoginPage />} />
+      <Suspense fallback={<LoadingSpinner message="Đang tải giao diện..." />}>
+        <Routes>
+          {/* Đường dẫn công khai */}
+          <Route path="/login" element={<LoginPage />} />
 
-        {/* Authenticated Application */}
-        <Route element={<ProtectedRoute />}>
-          <Route element={<Layout />}>
-            <Route path="/dashboard" element={<DashboardPage />} />
-            <Route path="/attendance" element={<AttendancePage />} />
-            <Route path="/leaves" element={<LeaveManagementPage />} />
+          {/* Ứng dụng sau khi xác thực */}
+          <Route element={<ProtectedRoute />}>
+            <Route element={<Layout />}>
+              <Route path="/dashboard" element={<DashboardPage />} />
+              <Route path="/classes" element={<ClassesPage />} />
+              <Route path="/warnings" element={<WarningsPage />} />
 
-            {/* Admin & Manager Routes */}
-            <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'MANAGER']} />}>
-              <Route path="/employees" element={<EmployeeListPage />} />
-              <Route path="/analytics" element={<AnalyticsPage />} />
-              <Route path="/reports" element={<ReportsPage />} />
-            </Route>
-
-            {/* Admin Only Routes */}
-            <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
-              <Route path="/departments" element={<DepartmentManagementPage />} />
-              <Route path="/shifts" element={<ShiftManagementPage />} />
-              <Route path="/workplaces" element={<WorkplaceManagementPage />} />
-              <Route path="/audit-logs" element={<AuditLogsPage />} />
+              {/* Dành cho Giảng viên & Phòng Đào tạo */}
+              <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'TEACHER']} />}>
+                <Route path="/attendance" element={<AttendancePage />} />
+                <Route path="/students" element={<StudentListPage />} />
+                <Route path="/analytics" element={<AnalyticsPage />} />
+                <Route path="/reports" element={<ReportsPage />} />
+              </Route>
             </Route>
           </Route>
-        </Route>
 
-        {/* Fallbacks */}
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
+          {/* Chuyển hướng mặc định */}
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 };

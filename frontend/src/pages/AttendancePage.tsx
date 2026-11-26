@@ -1,297 +1,488 @@
-import React, { useState, useEffect } from 'react';
-import { useAuthStore } from '../stores/authStore';
+import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../api/client';
-import { AttendanceRecord, Department } from '../types';
-import { StatusBadge } from '../components/StatusBadge';
 import { LoadingSpinner } from '../components/LoadingSpinner';
-import { Download, ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
-import { format } from 'date-fns';
+import {
+  CheckCircle2,
+  AlertCircle,
+  Save,
+  CheckCheck,
+  Search,
+  LayoutGrid,
+  ListChecks,
+} from 'lucide-react';
+
+const AttendanceMatrix = React.lazy(() =>
+  import('../components/AttendanceMatrix').then((mod) => ({ default: mod.AttendanceMatrix }))
+);
 
 export const AttendancePage: React.FC = () => {
-  const { user } = useAuthStore();
-  const isEmployee = user?.role === 'EMPLOYEE';
-
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [departments, setDepartments] = useState<Department[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mode, setMode] = useState<'session' | 'matrix'>('session');
+  const [classes, setClasses] = useState<any[]>([]);
+  const [selectedClassId, setSelectedClassId] = useState<string>('');
+  const [selectedClass, setSelectedClass] = useState<any>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string>('');
+  const [sessionData, setSessionData] = useState<any>(null);
+  const [attendanceList, setAttendanceList] = useState<any[]>([]);
+  const [searchStudent, setSearchStudent] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
 
-  // Bộ lọc
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [status, setStatus] = useState('');
-  const [page, setPage] = useState(1);
-  const [meta, setMeta] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
-
-  const fetchAttendance = async () => {
-    setLoading(true);
-    try {
-      const endpoint = isEmployee ? '/attendance/my' : '/attendance';
-      const params: any = { page, limit: 15 };
-      if (startDate) params.startDate = startDate;
-      if (endDate) params.endDate = endDate;
-      if (departmentId) params.departmentId = departmentId;
-      if (status) params.status = status;
-
-      const res = await api.get(endpoint, { params });
-      setRecords(res.data.data);
-      if (res.data.meta) setMeta(res.data.meta);
-    } catch {
-      // Bỏ qua
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchDepartments = async () => {
-    if (!isEmployee) {
+  // 1. Tải danh sách lớp học phần
+  useEffect(() => {
+    const fetchClasses = async () => {
       try {
-        const res = await api.get('/departments');
-        setDepartments(res.data.data);
-      } catch {
-        // Bỏ qua
+        const res = await api.get('/academic/classes');
+        const list = res.data.data || [];
+        setClasses(list);
+
+        const paramClassId = searchParams.get('classId');
+        if (paramClassId && list.some((c: any) => c.id === paramClassId)) {
+          setSelectedClassId(paramClassId);
+        } else if (list.length > 0) {
+          setSelectedClassId(list[0].id);
+        }
+      } catch (err) {
+        console.error('Lỗi tải danh sách lớp:', err);
+      } finally {
+        setLoading(false);
       }
+    };
+    fetchClasses();
+  }, [searchParams]);
+
+  const fetchClassDetail = async (classId: string) => {
+    try {
+      const res = await api.get(`/academic/classes/${classId}`);
+      const cls = res.data.data;
+      setSelectedClass(cls);
+
+      const sessions = cls.sessions || [];
+      if (sessions.length > 0 && !sessions.some((s: any) => s.id === selectedSessionId)) {
+        const defaultSession = sessions.find((s: any) => s.sessionNumber === 10) || sessions[0];
+        setSelectedSessionId(defaultSession.id);
+      }
+    } catch (err) {
+      console.error('Lỗi tải chi tiết lớp:', err);
     }
   };
 
+  // 2. Khi chọn lớp, tải chi tiết các buổi học
   useEffect(() => {
-    fetchDepartments();
-  }, []);
+    if (!selectedClassId) return;
+    fetchClassDetail(selectedClassId);
+  }, [selectedClassId]);
 
+  // 3. Khi chọn buổi học, tải bảng điểm danh
   useEffect(() => {
-    fetchAttendance();
-  }, [page, startDate, endDate, departmentId, status]);
+    if (!selectedSessionId) return;
 
-  const handleExportCSV = () => {
-    if (records.length === 0) return;
-    const headers = ['Ngày', 'Mã nhân viên', 'Họ và tên', 'Phòng ban', 'Ca làm việc', 'Văn phòng', 'Giờ vào', 'Giờ ra', 'Trễ (phút)', 'Về sớm (phút)', 'Giờ làm (h)', 'Tăng ca (h)', 'Trạng thái'];
-    const rows = records.map((r) => [
-      format(new Date(r.workDate), 'yyyy-MM-dd'),
-      r.employee?.employeeCode || '',
-      r.employee?.fullName || user?.fullName || '',
-      r.employee?.department?.name || '',
-      r.shift?.name || '',
-      r.location?.name || '',
-      r.checkIn ? format(new Date(r.checkIn), 'HH:mm:ss') : '—',
-      r.checkOut ? format(new Date(r.checkOut), 'HH:mm:ss') : '—',
-      r.lateMinutes,
-      r.earlyLeaveMinutes,
-      r.workingHours,
-      r.overtimeHours,
-      r.status,
-    ]);
+    const fetchSessionAttendance = async () => {
+      try {
+        const res = await api.get(`/attendance/session/${selectedSessionId}`);
+        setSessionData(res.data.data.session);
+        setAttendanceList(res.data.data.students || []);
+        setSuccessMessage('');
+        setErrorMessage('');
+      } catch (err) {
+        console.error('Lỗi tải dữ liệu điểm danh buổi học:', err);
+      }
+    };
+    fetchSessionAttendance();
+  }, [selectedSessionId]);
 
-    // Thêm ký tự UTF-8 BOM (\uFEFF) để file mở trong Microsoft Excel có đầy đủ dấu tiếng Việt chuẩn
-    const csvContent =
-      'data:text/csv;charset=utf-8,\uFEFF' +
-      [headers.join(','), ...rows.map((e) => e.map((x) => `"${x}"`).join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `lich_su_cham_cong_${format(new Date(), 'yyyyMMdd')}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleStatusChange = (studentId: string, status: string) => {
+    setAttendanceList((prev) =>
+      prev.map((item) => (item.student.id === studentId ? { ...item, status } : item))
+    );
   };
+
+  const handleNoteChange = (studentId: string, note: string) => {
+    setAttendanceList((prev) =>
+      prev.map((item) => (item.student.id === studentId ? { ...item, note } : item))
+    );
+  };
+
+  const handleMarkAllPresent = () => {
+    setAttendanceList((prev) => prev.map((item) => ({ ...item, status: 'PRESENT' })));
+  };
+
+  const handleSaveAttendance = async () => {
+    if (!selectedSessionId) return;
+    setSaving(true);
+    setSuccessMessage('');
+    setErrorMessage('');
+    try {
+      const payload = {
+        records: attendanceList.map((item) => ({
+          studentId: item.student.id,
+          status: item.status,
+          note: item.note,
+        })),
+      };
+      const res = await api.post(`/attendance/session/${selectedSessionId}/batch`, payload);
+      setSuccessMessage(res.data.message || 'Đã lưu điểm danh thành công!');
+      if (selectedClassId) {
+        fetchClassDetail(selectedClassId);
+      }
+    } catch (err: any) {
+      setErrorMessage(err.response?.data?.message || 'Có lỗi xảy ra khi lưu điểm danh.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filteredStudents = useMemo(() => {
+    return attendanceList.filter((item) => {
+      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
+      if (searchStudent.trim()) {
+        const q = searchStudent.toLowerCase();
+        return (
+          item.student.studentCode.toLowerCase().includes(q) ||
+          item.student.fullName.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [attendanceList, statusFilter, searchStudent]);
+
+  if (loading) {
+    return <LoadingSpinner message="Đang tải sổ điểm danh..." />;
+  }
+
+  const total = attendanceList.length;
+  const presentCount = attendanceList.filter((s) => s.status === 'PRESENT').length;
+  const lateCount = attendanceList.filter((s) => s.status === 'LATE').length;
+  const excusedCount = attendanceList.filter((s) => s.status === 'EXCUSED_ABSENCE').length;
+  const absentCount = attendanceList.filter((s) => s.status === 'UNEXCUSED_ABSENCE').length;
 
   return (
     <div className="space-y-6">
-      {/* Tiêu đề trang */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight">
-            {isEmployee ? 'Lịch Sử Chấm Công Của Tôi' : 'Quản Lý Nhật Ký Chấm Công Nhân Sự'}
-          </h2>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Dữ liệu xác thực GPS geofence, thời gian làm việc thực tế và chi tiết giờ vào ra
-          </p>
-        </div>
-
-        <button
-          onClick={handleExportCSV}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-sm transition-colors self-start"
-        >
-          <Download className="w-4 h-4 text-slate-500" /> Xuất file CSV
-        </button>
-      </div>
-
-      {/* Thanh công cụ lọc */}
-      <div className="bg-white rounded-xl border border-slate-200/80 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-        <div>
-          <label className="block font-semibold text-slate-600 mb-1">Từ ngày</label>
-          <input
-            type="date"
-            value={startDate}
-            onChange={(e) => {
-              setStartDate(e.target.value);
-              setPage(1);
-            }}
-            className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-indigo-500"
-          />
-        </div>
-
-        <div>
-          <label className="block font-semibold text-slate-600 mb-1">Đến ngày</label>
-          <input
-            type="date"
-            value={endDate}
-            onChange={(e) => {
-              setEndDate(e.target.value);
-              setPage(1);
-            }}
-            className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-indigo-500"
-          />
-        </div>
-
-        {!isEmployee && (
+      {/* Header & Mode Switcher + Class Selector */}
+      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
-            <label className="block font-semibold text-slate-600 mb-1">Phòng ban</label>
-            <select
-              value={departmentId}
-              onChange={(e) => {
-                setDepartmentId(e.target.value);
-                setPage(1);
-              }}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-indigo-500"
+            <h2 className="text-lg font-bold text-[#24305E] flex items-center gap-2">
+              <CheckCheck className="w-5 h-5 text-[#374785]" />
+              <span>Quản lý Điểm danh Lớp học phần</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Chuyển đổi linh hoạt giữa điểm danh từng buổi và theo dõi Ma trận chuyên cần 15 tuần
+            </p>
+          </div>
+
+          {/* Dual Mode Segmented Switcher */}
+          <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 self-start lg:self-auto">
+            <button
+              type="button"
+              onClick={() => setMode('session')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                mode === 'session'
+                  ? 'bg-[#24305E] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#24305E]'
+              }`}
             >
-              <option value="">Tất cả phòng ban</option>
-              {departments.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name}
+              <ListChecks className="w-4 h-4" />
+              <span>Điểm danh Buổi học</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('matrix')}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                mode === 'matrix'
+                  ? 'bg-[#24305E] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-[#24305E]'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4" />
+              <span>Ma trận 15 Tuần</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Class & Week Selectors */}
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-end gap-4">
+          <div className="flex-1 min-w-[240px]">
+            <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+              Lớp học phần
+            </label>
+            <select
+              value={selectedClassId}
+              onChange={(e) => {
+                setSelectedClassId(e.target.value);
+                setSearchParams({ classId: e.target.value });
+              }}
+              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-[#24305E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#374785]/20"
+            >
+              {classes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.sectionCode} — {c.course.name} (Phòng {c.room})
                 </option>
               ))}
             </select>
           </div>
-        )}
 
-        <div>
-          <label className="block font-semibold text-slate-600 mb-1">Trạng thái điểm danh</label>
-          <select
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(1);
-            }}
-            className="w-full px-3 py-2 border border-slate-200 rounded-lg text-xs focus:ring-1 focus:ring-indigo-500"
-          >
-            <option value="">Tất cả trạng thái</option>
-            <option value="PRESENT">Đúng giờ</option>
-            <option value="LATE">Đi trễ</option>
-            <option value="EARLY_LEAVE">Về sớm</option>
-            <option value="OVERTIME">Tăng ca (OT)</option>
-            <option value="LEAVE">Nghỉ phép</option>
-            <option value="ABSENT">Vắng mặt</option>
-          </select>
-        </div>
-      </div>
-
-      {/* Bảng dữ liệu chấm công */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        {loading ? (
-          <LoadingSpinner text="Đang tải dữ liệu chấm công..." />
-        ) : records.length === 0 ? (
-          <div className="p-12 text-center text-slate-400">
-            <Calendar className="w-12 h-12 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-medium">Không tìm thấy bản ghi chấm công nào phù hợp.</p>
-            <p className="text-xs text-slate-400 mt-0.5">Vui lòng điều chỉnh lại khoảng ngày hoặc bộ lọc phía trên.</p>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200/80 text-slate-500 uppercase font-semibold tracking-wider">
-                <tr>
-                  <th className="py-3.5 px-4">Ngày</th>
-                  {!isEmployee && <th className="py-3.5 px-4">Nhân viên</th>}
-                  {!isEmployee && <th className="py-3.5 px-4">Phòng ban</th>}
-                  <th className="py-3.5 px-4">Ca làm việc</th>
-                  <th className="py-3.5 px-4">Văn phòng</th>
-                  <th className="py-3.5 px-4">Giờ vào</th>
-                  <th className="py-3.5 px-4">Giờ ra</th>
-                  <th className="py-3.5 px-4">Đi trễ</th>
-                  <th className="py-3.5 px-4">Giờ làm</th>
-                  <th className="py-3.5 px-4">Tăng ca</th>
-                  <th className="py-3.5 px-4 text-right">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {records.map((r) => (
-                  <tr key={r.id} className="hover:bg-slate-50/60 transition-colors">
-                    <td className="py-3 px-4 font-semibold text-slate-900">
-                      {format(new Date(r.workDate), 'yyyy-MM-dd')}
-                    </td>
-                    {!isEmployee && (
-                      <td className="py-3 px-4">
-                        <span className="font-semibold text-slate-800 block">
-                          {r.employee?.fullName}
-                        </span>
-                        <span className="text-[10px] text-slate-400">
-                          {r.employee?.employeeCode}
-                        </span>
-                      </td>
-                    )}
-                    {!isEmployee && (
-                      <td className="py-3 px-4 text-slate-600">
-                        {r.employee?.department?.name || '—'}
-                      </td>
-                    )}
-                    <td className="py-3 px-4">{r.shift?.name}</td>
-                    <td className="py-3 px-4 text-slate-500">{r.location?.name}</td>
-                    <td className="py-3 px-4 font-mono font-medium">
-                      {r.checkIn ? format(new Date(r.checkIn), 'HH:mm:ss') : '—'}
-                    </td>
-                    <td className="py-3 px-4 font-mono font-medium">
-                      {r.checkOut ? format(new Date(r.checkOut), 'HH:mm:ss') : '—'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {r.lateMinutes > 0 ? (
-                        <span className="font-semibold text-amber-600">+{r.lateMinutes}p</span>
-                      ) : (
-                        <span className="text-slate-400">0</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-slate-800">
-                      {r.workingHours > 0 ? `${r.workingHours}h` : '—'}
-                    </td>
-                    <td className="py-3 px-4">
-                      {r.overtimeHours > 0 ? (
-                        <span className="font-semibold text-indigo-600">+{r.overtimeHours}h</span>
-                      ) : (
-                        <span className="text-slate-400">0</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <StatusBadge status={r.status} size="sm" />
-                    </td>
-                  </tr>
+          {mode === 'session' && (
+            <div className="w-full sm:w-64">
+              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
+                Tuần học
+              </label>
+              <select
+                value={selectedSessionId}
+                onChange={(e) => setSelectedSessionId(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-[#24305E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#374785]/20"
+              >
+                {selectedClass?.sessions?.map((s: any) => (
+                  <option key={s.id} value={s.id}>
+                    Tuần {s.sessionNumber} {s.status === 'COMPLETED' ? '✓ (Đã điểm danh)' : '(Chưa học)'}
+                  </option>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Thanh phân trang */}
-        <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <span>
-            Đang hiển thị trang {meta.page} trên tổng số {meta.totalPages} ({meta.total} kết quả)
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={meta.page <= 1}
-              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setPage((p) => Math.min(meta.totalPages, p + 1))}
-              disabled={meta.page >= meta.totalPages}
-              className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+              </select>
+            </div>
+          )}
         </div>
       </div>
+
+      {/* MODE A: SESSION ATTENDANCE */}
+      {mode === 'session' ? (
+        <>
+          {sessionData && (
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
+                <div>
+                  <span className="text-[11px] font-bold text-[#374785] uppercase tracking-wider block">
+                    {sessionData.classSection.sectionCode} • Phòng {sessionData.classSection.room}
+                  </span>
+                  <h3 className="text-base font-bold text-[#24305E] mt-0.5">
+                    Tuần học thứ {sessionData.sessionNumber}:{' '}
+                    {sessionData.topic || `Nội dung bài học tuần ${sessionData.sessionNumber}`}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Ngày học:{' '}
+                    {new Date(sessionData.sessionDate).toLocaleDateString('vi-VN', {
+                      weekday: 'long',
+                      year: 'numeric',
+                      month: 'long',
+                      day: 'numeric',
+                    })}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleMarkAllPresent}
+                    className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-[#15803D] border border-emerald-200 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Tất cả có mặt</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleSaveAttendance}
+                    disabled={saving}
+                    className="px-4 py-2 bg-[#374785] hover:bg-[#24305E] disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>{saving ? 'Đang lưu...' : 'Lưu điểm danh'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {successMessage && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-[#15803D] font-semibold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {successMessage} (Hệ thống đã tự động cập nhật trạng thái cảnh báo học vụ).
+                  </span>
+                </div>
+              )}
+
+              {errorMessage && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-[#DC2626] font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
+
+              {/* Compact Summary Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-center">
+                  <span className="text-[10px] text-slate-500 font-bold uppercase block">Tổng sĩ số</span>
+                  <span className="text-lg font-bold text-[#24305E]">{total}</span>
+                </div>
+                <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg text-center">
+                  <span className="text-[10px] text-[#15803D] font-bold uppercase block">Có mặt</span>
+                  <span className="text-lg font-bold text-[#15803D]">{presentCount}</span>
+                </div>
+                <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-center">
+                  <span className="text-[10px] text-[#D97706] font-bold uppercase block">Đi trễ</span>
+                  <span className="text-lg font-bold text-[#D97706]">{lateCount}</span>
+                </div>
+                <div className="p-3 bg-sky-50/70 border border-sky-200 rounded-lg text-center">
+                  <span className="text-[10px] text-[#2563EB] font-bold uppercase block">Có phép</span>
+                  <span className="text-lg font-bold text-[#2563EB]">{excusedCount}</span>
+                </div>
+                <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-lg text-center">
+                  <span className="text-[10px] text-[#DC2626] font-bold uppercase block">Vắng KP</span>
+                  <span className="text-lg font-bold text-[#DC2626]">{absentCount}</span>
+                </div>
+              </div>
+
+              {/* Filter & Search inside Session */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchStudent}
+                    onChange={(e) => setSearchStudent(e.target.value)}
+                    placeholder="Tìm Mã SV hoặc Họ tên..."
+                    className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#374785]/20"
+                  />
+                </div>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-[#24305E] focus:outline-none"
+                >
+                  <option value="ALL">Lọc theo trạng thái: Tất cả</option>
+                  <option value="PRESENT">Có mặt</option>
+                  <option value="LATE">Đi trễ</option>
+                  <option value="EXCUSED_ABSENCE">Vắng có phép</option>
+                  <option value="UNEXCUSED_ABSENCE">Vắng không phép</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {/* Student Table */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#24305E] text-white uppercase text-[10px] font-bold">
+                  <tr>
+                    <th className="py-3 px-4 w-12 text-center">STT</th>
+                    <th className="py-3 px-4 w-28">Mã SV</th>
+                    <th className="py-3 px-4">Họ và tên</th>
+                    <th className="py-3 px-4 w-28">Lớp SH</th>
+                    <th className="py-3 px-4 text-center">Trạng thái điểm danh</th>
+                    <th className="py-3 px-4 w-60">Ghi chú</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredStudents.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-400">
+                        Không có sinh viên nào khớp điều kiện tìm kiếm.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredStudents.map((item, index) => {
+                      const s = item.student;
+                      const status = item.status;
+
+                      return (
+                        <tr key={s.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3 px-4 text-center font-bold text-slate-400">
+                            {index + 1}
+                          </td>
+                          <td className="py-3 px-4 font-bold text-[#24305E]">{s.studentCode}</td>
+                          <td className="py-3 px-4 font-semibold text-[#24305E]">
+                            {s.fullName}
+                            {item.enrollmentStatus === 'PROHIBITED_EXAM' && (
+                              <span className="ml-2 px-1.5 py-0.5 bg-[#F76C6C] text-white text-[9px] font-bold rounded">
+                                Đã cấm thi
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-slate-600">{s.className}</td>
+
+                          <td className="py-3 px-4 text-center">
+                            <div className="inline-flex rounded-lg p-1 bg-slate-100 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(s.id, 'PRESENT')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                                  status === 'PRESENT'
+                                    ? 'bg-[#15803D] text-white shadow-sm'
+                                    : 'text-slate-600 hover:text-[#24305E]'
+                                }`}
+                              >
+                                Có mặt
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(s.id, 'LATE')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                                  status === 'LATE'
+                                    ? 'bg-[#D97706] text-white shadow-sm'
+                                    : 'text-slate-600 hover:text-[#24305E]'
+                                }`}
+                              >
+                                Đi trễ
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(s.id, 'EXCUSED_ABSENCE')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                                  status === 'EXCUSED_ABSENCE'
+                                    ? 'bg-[#2563EB] text-white shadow-sm'
+                                    : 'text-slate-600 hover:text-[#24305E]'
+                                }`}
+                              >
+                                Có phép
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(s.id, 'UNEXCUSED_ABSENCE')}
+                                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
+                                  status === 'UNEXCUSED_ABSENCE'
+                                    ? 'bg-[#F76C6C] text-white shadow-sm'
+                                    : 'text-slate-600 hover:text-[#24305E]'
+                                }`}
+                              >
+                                Vắng
+                              </button>
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-4">
+                            <input
+                              type="text"
+                              value={item.note || ''}
+                              onChange={(e) => handleNoteChange(s.id, e.target.value)}
+                              placeholder="Ghi chú lý do..."
+                              className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#374785]"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        /* MODE B: 15-WEEK ATTENDANCE MATRIX */
+        <Suspense fallback={<LoadingSpinner message="Đang khởi tạo Ma trận Điểm danh 15 tuần..." />}>
+          <AttendanceMatrix
+            classDetail={selectedClass}
+            onRecordUpdated={() => selectedClassId && fetchClassDetail(selectedClassId)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

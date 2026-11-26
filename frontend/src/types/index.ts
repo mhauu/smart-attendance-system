@@ -1,146 +1,194 @@
-export type UserRole = 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
-export type EmployeeStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'TERMINATED';
+export type UserRole = 'ADMIN' | 'TEACHER' | 'STUDENT';
+
 export type AttendanceStatus =
-  | 'PRESENT'
-  | 'LATE'
-  | 'ABSENT'
-  | 'LEAVE'
-  | 'EARLY_LEAVE'
-  | 'OVERTIME'
-  | 'INCOMPLETE';
-export type LeaveRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  | 'PRESENT'           // Có mặt
+  | 'LATE'              // Đi trễ
+  | 'EXCUSED_ABSENCE'   // Vắng có phép
+  | 'UNEXCUSED_ABSENCE'; // Vắng không phép
+
+export type SessionStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export type EnrollmentStatus = 'STUDYING' | 'PROHIBITED_EXAM' | 'DROPPED';
+export type WarningLevel = 'YELLOW' | 'ORANGE' | 'RED' | 'DROP_RISK';
 
 export interface User {
   id: string;
   email: string;
-  role: UserRole;
-  employeeId?: string;
-  fullName?: string;
-  employee?: {
-    id: string;
-    employeeCode: string;
-    fullName: string;
-    department?: { id: string; name: string };
-    position?: { id: string; name: string };
-  };
-}
-
-export interface Employee {
-  id: string;
-  employeeCode: string;
   fullName: string;
+  avatar?: string;
+  role: UserRole;
+  teacherId?: string;
+  studentId?: string;
+  teacherProfile?: Teacher;
+  studentProfile?: Student;
+}
+
+export interface Teacher {
+  id: string;
+  teacherCode: string;
+  fullName: string;
+  email: string;
   phone?: string;
-  hireDate: string;
-  gender?: string;
-  status: EmployeeStatus;
-  departmentId?: string;
-  positionId?: string;
-  department?: { id: string; name: string };
-  position?: { id: string; name: string };
-  user?: { email: string; role: UserRole; lastLoginAt?: string };
+  title?: string;
+  faculty?: { id: string; name: string; code: string };
+  _count?: { classSections: number };
 }
 
-export interface Shift {
+export interface Student {
   id: string;
-  name: string;
-  startTime: string;
-  endTime: string;
-  breakStart?: string;
-  breakEnd?: string;
-  gracePeriodMinutes: number;
+  studentCode: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  className: string;
+  major: string;
+  academicYear: string;
+  _count?: { enrollments: number; earlyWarnings: number };
 }
 
-export interface Workplace {
+export interface Course {
   id: string;
+  code: string;
   name: string;
-  address: string;
-  latitude: number;
-  longitude: number;
-  allowedRadiusMeters: number;
+  credits: number;
+  totalSessions: number;
+  maxAbsentAllowed: number;
+  facultyId?: string;
+  faculty?: { id: string; code: string; name: string };
+  _count?: { classSections: number };
 }
 
-export interface Department {
+export interface Semester {
   id: string;
+  code: string;
   name: string;
-  description?: string;
-  managerId?: string;
-  _count?: { employees: number };
+  academicYear: string;
+  startDate: string;
+  endDate: string;
+  isCurrent: boolean;
 }
 
-export interface Position {
+export interface ClassSection {
   id: string;
-  name: string;
-  description?: string;
-  _count?: { employees: number };
+  sectionCode: string;
+  courseId: string;
+  semesterId: string;
+  teacherId: string;
+  room: string;
+  dayOfWeek: number;
+  startPeriod: number;
+  endPeriod: number;
+  maxStudents: number;
+  course: Course;
+  semester?: Semester;
+  teacher: Teacher;
+  _count?: {
+    enrollments: number;
+    sessions: number;
+    earlyWarnings: number;
+  };
+  enrollments?: Array<{
+    id: string;
+    status: EnrollmentStatus;
+    student: Student;
+  }>;
+  sessions?: AttendanceSession[];
+}
+
+export interface AttendanceSession {
+  id: string;
+  classSectionId: string;
+  sessionNumber: number;
+  sessionDate: string;
+  topic?: string;
+  status: SessionStatus;
+  records?: AttendanceRecord[];
 }
 
 export interface AttendanceRecord {
   id: string;
-  employeeId: string;
-  workDate: string;
-  checkIn?: string;
-  checkOut?: string;
-  checkInAccuracy?: number;
-  lateMinutes: number;
-  earlyLeaveMinutes: number;
-  workingHours: number;
-  overtimeHours: number;
+  sessionId: string;
+  studentId: string;
   status: AttendanceStatus;
-  notes?: string;
-  employee?: {
-    fullName: string;
-    employeeCode: string;
-    department?: { name: string };
-  };
-  shift?: { name: string; startTime: string; endTime: string };
-  location?: { name: string };
+  note?: string;
+  markedAt: string;
+  student?: Student;
 }
 
-export interface LeaveRequest {
+export interface EarlyWarning {
   id: string;
-  employeeId: string;
-  leaveTypeId: string;
-  startDate: string;
-  endDate: string;
-  totalDays: number;
+  studentId: string;
+  classSectionId: string;
+  weekNumber: number;
+  absentCount: number;
+  totalSessions: number;
+  warningLevel: WarningLevel;
   reason: string;
-  status: LeaveRequestStatus;
-  rejectionReason?: string;
-  leaveType: { name: string; isPaid: boolean };
-  employee?: {
-    fullName: string;
-    employeeCode: string;
-    department?: { name: string };
-  };
-}
-
-export interface LeaveBalance {
-  id: string;
-  leaveTypeId: string;
-  totalDays: number;
-  usedDays: number;
-  pendingDays: number;
-  leaveType: { name: string; isPaid: boolean };
-}
-
-export interface NotificationItem {
-  id: string;
-  title: string;
-  message: string;
-  type: string;
-  isRead: boolean;
+  isResolved: boolean;
   createdAt: string;
+  student: Student;
+  classSection: {
+    id: string;
+    sectionCode: string;
+    room: string;
+    course: { id: string; code: string; name: string; totalSessions: number };
+    teacher: { id: string; fullName: string };
+  };
 }
 
-export interface ApiResponse<T = any> {
-  success: boolean;
-  data: T;
-  message?: string;
-  error?: string;
-  meta?: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
+export interface AnalyticsOverview {
+  totalStudents: number;
+  totalTeachers: number;
+  totalClasses: number;
+  totalCourses: number;
+  attendanceRate: number;
+  absentRate: number;
+  lateRate: number;
+  atRiskCount: number;
+  prohibitedCount: number;
+  totalRecords: number;
+}
+
+export interface ProblematicCourse {
+  courseId: string;
+  code: string;
+  name: string;
+  credits: number;
+  totalClasses: number;
+  totalEnrollments: number;
+  totalProhibited: number;
+  attendanceRate: number;
+  absentRate: number;
+  lateRate: number;
+  status: string;
+  issueTag: string;
+  recommendation: string;
+}
+
+export interface ProblematicClass {
+  classSectionId: string;
+  sectionCode: string;
+  courseName: string;
+  courseCode: string;
+  teacherName: string;
+  teacherCode: string;
+  room: string;
+  dayOfWeek: number;
+  startPeriod: number;
+  totalStudents: number;
+  attendanceRate: number;
+  absentRate: number;
+  prohibitedCount: number;
+  atRiskCount: number;
+  hasMidtermDropOff: boolean;
+  issueLevel: 'NORMAL' | 'WARNING' | 'HIGH';
+  diagnosis: string;
+}
+
+export interface WeeklyTrend {
+  week: string;
+  weekNumber: number;
+  attendanceRate: number;
+  absentRate: number;
+  lateRate: number;
+  totalRecords: number;
 }

@@ -2,13 +2,27 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --color-sky-blue: #A8D0E6;
+  --color-coral: #F76C6C;
+  --color-soft-yellow: #F8E9A1;
+  --color-royal-blue: #374785;
+  --color-deep-navy: #24305E;
+}
+
 @layer base {
   body {
-    @apply bg-slate-50 text-slate-800;
+    background-color: #F6F8FB;
+    color: #24305E;
+    font-family: 'Inter', system-ui, sans-serif;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
   }
 }
 
-/* Custom scrollbars */
+/* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

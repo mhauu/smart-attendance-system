@@ -7,7 +7,8 @@ declare global {
         id: string;
         email: string;
         role: UserRole;
-        employeeId?: string;
+        teacherId?: string;
+        studentId?: string;
       };
     }
   }

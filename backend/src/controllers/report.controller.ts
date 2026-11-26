@@ -1,115 +1,46 @@
 import { Request, Response, NextFunction } from 'express';
 import { ReportService } from '../services/report.service';
-import { sendSuccess } from '../utils/response';
 
 const reportService = new ReportService();
 
 export class ReportController {
-  private getFilters(req: Request) {
-    return {
-      startDate: req.query.startDate as string,
-      endDate: req.query.endDate as string,
-      departmentId: req.query.departmentId as string,
-      employeeId: req.query.employeeId as string,
-      status: req.query.status as string,
-    };
-  }
-
-  async getAttendanceReport(req: Request, res: Response, next: NextFunction) {
+  // Xuất file Excel danh sách sinh viên cấm thi
+  async exportProhibitedExcel(req: Request, res: Response, next: NextFunction) {
     try {
-      const filters = this.getFilters(req);
-      const data = await reportService.getAttendanceReportData(filters);
+      const classSectionId = req.query.classSectionId as string | undefined;
+      const buffer = await reportService.exportProhibitedStudentsExcel(classSectionId);
 
-      if (req.query.format === 'excel') {
-        const buffer = reportService.exportToExcel(data);
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_chi_tiet_cham_cong.xlsx');
-        return res.send(buffer);
-      }
-
-      if (req.query.format === 'csv') {
-        const csv = reportService.exportToCsv(data.records);
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_chi_tiet_cham_cong.csv');
-        return res.send(csv);
-      }
-
-      return sendSuccess(res, data, 'Dữ liệu báo cáo chấm công chi tiết');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="Danh_sach_sinh_vien_cam_thi.xlsx"');
+      res.send(buffer);
     } catch (err) {
       next(err);
     }
   }
 
-  async getLateReport(req: Request, res: Response, next: NextFunction) {
+  // Xuất file CSV danh sách cấm thi (UTF-8 BOM)
+  async exportProhibitedCsv(req: Request, res: Response, next: NextFunction) {
     try {
-      const filters = this.getFilters(req);
-      const data = await reportService.getLateReportData(filters);
+      const classSectionId = req.query.classSectionId as string | undefined;
+      const csvData = await reportService.exportProhibitedStudentsCsv(classSectionId);
 
-      if (req.query.format === 'excel') {
-        const buffer = reportService.exportToExcel(data);
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_di_tre.xlsx');
-        return res.send(buffer);
-      }
-
-      if (req.query.format === 'csv') {
-        const csv = reportService.exportToCsv(data.records);
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_di_tre.csv');
-        return res.send(csv);
-      }
-
-      return sendSuccess(res, data, 'Dữ liệu báo cáo nhân viên đi trễ');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="Danh_sach_sinh_vien_cam_thi.csv"');
+      res.send(csvData);
     } catch (err) {
       next(err);
     }
   }
 
-  async getOvertimeReport(req: Request, res: Response, next: NextFunction) {
+  // Xuất bảng ma trận điểm danh của lớp học phần
+  async exportClassMatrixExcel(req: Request, res: Response, next: NextFunction) {
     try {
-      const filters = this.getFilters(req);
-      const data = await reportService.getOvertimeReportData(filters);
+      const { classSectionId } = req.params;
+      const buffer = await reportService.exportClassAttendanceMatrixExcel(classSectionId);
 
-      if (req.query.format === 'excel') {
-        const buffer = reportService.exportToExcel(data);
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_tang_ca_ot.xlsx');
-        return res.send(buffer);
-      }
-
-      if (req.query.format === 'csv') {
-        const csv = reportService.exportToCsv(data.records);
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_tang_ca_ot.csv');
-        return res.send(csv);
-      }
-
-      return sendSuccess(res, data, 'Dữ liệu báo cáo làm thêm giờ');
-    } catch (err) {
-      next(err);
-    }
-  }
-
-  async getLeaveReport(req: Request, res: Response, next: NextFunction) {
-    try {
-      const filters = this.getFilters(req);
-      const data = await reportService.getLeaveReportData(filters);
-
-      if (req.query.format === 'excel') {
-        const buffer = reportService.exportToExcel(data);
-        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_don_nghi_phep.xlsx');
-        return res.send(buffer);
-      }
-
-      if (req.query.format === 'csv') {
-        const csv = reportService.exportToCsv(data.records);
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', 'attachment; filename=bao_cao_don_nghi_phep.csv');
-        return res.send(csv);
-      }
-
-      return sendSuccess(res, data, 'Dữ liệu báo cáo đơn nghỉ phép');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="Bang_diem_danh_lop_${classSectionId}.xlsx"`);
+      res.send(buffer);
     } catch (err) {
       next(err);
     }

@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken } from '../utils/jwt.utils';
 import { sendUnauthorized } from '../utils/response';
-import prisma from '../lib/prisma';
+import { prisma } from '../lib/prisma';
 
 export async function authenticate(
   req: Request,
@@ -21,7 +21,10 @@ export async function authenticate(
     // Xác minh tài khoản còn tồn tại và đang hoạt động
     const user = await prisma.user.findUnique({
       where: { id: payload.id },
-      include: { employee: { select: { id: true, status: true } } },
+      include: {
+        teacherProfile: { select: { id: true } },
+        studentProfile: { select: { id: true } },
+      },
     });
 
     if (!user || !user.isActive) {
@@ -29,16 +32,12 @@ export async function authenticate(
       return;
     }
 
-    if (user.employee && user.employee.status === 'TERMINATED') {
-      sendUnauthorized(res, 'Tài khoản nhân viên này đã ngừng hoạt động.');
-      return;
-    }
-
     req.user = {
       id: user.id,
       email: user.email,
       role: user.role,
-      employeeId: user.employee?.id,
+      teacherId: user.teacherProfile?.id,
+      studentId: user.studentProfile?.id,
     };
 
     next();

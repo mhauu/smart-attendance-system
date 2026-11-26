@@ -6,15 +6,18 @@ export default {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['Inter', 'system-ui', 'sans-serif'],
+        display: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+      },
       colors: {
-        brand: {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          500: '#6366f1',
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
+        academic: {
+          sky: '#A8D0E6',
+          coral: '#F76C6C',
+          yellow: '#F8E9A1',
+          'soft-yellow': '#F8E9A1',
+          royal: '#374785',
+          navy: '#24305E',
         },
       },
     },
