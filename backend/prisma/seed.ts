@@ -1,5 +1,17 @@
-import { PrismaClient, UserRole, AttendanceStatus, SessionStatus, EnrollmentStatus, WarningLevel } from '@prisma/client';
+import {
+  PrismaClient,
+  UserRole,
+  AttendanceStatus,
+  SessionStatus,
+  EnrollmentStatus,
+  WarningLevel,
+  LeaveRequestStatus,
+  ScheduleChangeType,
+  ScheduleChangeStatus,
+  ViolationType,
+} from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 
 const prisma = new PrismaClient();
 
@@ -8,6 +20,10 @@ async function main() {
 
   // 1. Dọn dẹp dữ liệu cũ theo thứ tự ràng buộc
   await prisma.auditLog.deleteMany();
+  await prisma.checkinViolation.deleteMany();
+  await prisma.checkinSession.deleteMany();
+  await prisma.leaveRequest.deleteMany();
+  await prisma.scheduleChangeRequest.deleteMany();
   await prisma.earlyWarning.deleteMany();
   await prisma.attendanceRecord.deleteMany();
   await prisma.attendanceSession.deleteMany();
@@ -464,6 +480,223 @@ async function main() {
       isResolved: false,
     },
   });
+
+  // 13. Dữ liệu mẫu cho 3 chức năng mới (Đơn nghỉ học, Đổi lịch dạy/Dạy bù, Phiên QR/OTP & Vi phạm)
+  console.log('✨ Đang nạp dữ liệu mẫu cho Đơn xin nghỉ, Đổi lịch dạy và Điểm danh QR/OTP...');
+
+  const webWeek3 = await prisma.attendanceSession.findFirst({
+    where: { classSectionId: classWeb.id, sessionNumber: 3, isMakeup: false },
+  });
+  const webWeek11 = await prisma.attendanceSession.findFirst({
+    where: { classSectionId: classWeb.id, sessionNumber: 11, isMakeup: false },
+  });
+  const webWeek12 = await prisma.attendanceSession.findFirst({
+    where: { classSectionId: classWeb.id, sessionNumber: 12, isMakeup: false },
+  });
+  const dbWeek11 = await prisma.attendanceSession.findFirst({
+    where: { classSectionId: classDB.id, sessionNumber: 11, isMakeup: false },
+  });
+  const dbWeek12 = await prisma.attendanceSession.findFirst({
+    where: { classSectionId: classDB.id, sessionNumber: 12, isMakeup: false },
+  });
+  const dsaWeek11 = await prisma.attendanceSession.findFirst({
+    where: { classSectionId: classDSA.id, sessionNumber: 11, isMakeup: false },
+  });
+
+  const sv1 = createdStudents.find((s) => s.studentCode === 'SV210001');
+  const sv2 = createdStudents.find((s) => s.studentCode === 'SV210002');
+  const sv6 = createdStudents.find((s) => s.studentCode === 'SV210006');
+
+  // 13a. Đơn xin nghỉ học (LeaveRequest)
+  if (webWeek3 && sv2) {
+    await prisma.leaveRequest.create({
+      data: {
+        studentId: sv2.id,
+        classSectionId: classWeb.id,
+        sessionId: webWeek3.id,
+        reason: 'Xin phép về quê giải quyết việc gia đình (có đơn xác nhận phụ huynh).',
+        status: LeaveRequestStatus.APPROVED,
+        teacherNote: 'Đã duyệt nghỉ có phép tuần 3.',
+        reviewedById: adminUser.id,
+        reviewedAt: new Date(),
+      },
+    });
+  }
+
+  if (webWeek11 && sv1) {
+    await prisma.leaveRequest.create({
+      data: {
+        studentId: sv1.id,
+        classSectionId: classWeb.id,
+        sessionId: webWeek11.id,
+        reason: 'Bị sốt cao đi khám tại Bệnh viện Đại học Y Dược, có giấy hẹn tái khám.',
+        status: LeaveRequestStatus.PENDING,
+      },
+    });
+  }
+
+  if (dbWeek11 && sv3) {
+    await prisma.leaveRequest.create({
+      data: {
+        studentId: sv3.id,
+        classSectionId: classDB.id,
+        sessionId: dbWeek11.id,
+        reason: 'Tham gia cuộc thi Olympic Tin học sinh viên cấp trường theo quyết định của Khoa.',
+        status: LeaveRequestStatus.PENDING,
+      },
+    });
+  }
+
+  if (webWeek12 && sv6) {
+    await prisma.leaveRequest.create({
+      data: {
+        studentId: sv6.id,
+        classSectionId: classWeb.id,
+        sessionId: webWeek12.id,
+        reason: 'Bận đi làm thêm ca sáng.',
+        status: LeaveRequestStatus.REJECTED,
+        teacherNote: 'Lý do cá nhân không đủ điều kiện nghỉ có phép theo quy chế.',
+        reviewedById: adminUser.id,
+        reviewedAt: new Date(),
+      },
+    });
+  }
+
+  // 13b. Đơn thay đổi lịch dạy (ScheduleChangeRequest)
+  if (webWeek12) {
+    const proposedDate = new Date(webWeek12.sessionDate);
+    proposedDate.setDate(proposedDate.getDate() + 3);
+    await prisma.scheduleChangeRequest.create({
+      data: {
+        classSectionId: classWeb.id,
+        sessionId: webWeek12.id,
+        requestedByTeacherId: createdTeachers[0].id, // TS. Nguyễn Văn Hùng
+        changeType: ScheduleChangeType.RESCHEDULE,
+        reason: 'Tham dự Hội thảo Khoa học Công nghệ Quốc gia tại Hà Nội.',
+        proposedDate,
+        proposedRoom: 'B1.05',
+        proposedStartPeriod: 4,
+        proposedEndPeriod: 6,
+        status: ScheduleChangeStatus.PENDING,
+      },
+    });
+  }
+
+  if (dbWeek12) {
+    await prisma.scheduleChangeRequest.create({
+      data: {
+        classSectionId: classDB.id,
+        sessionId: dbWeek12.id,
+        requestedByTeacherId: createdTeachers[1].id, // ThS. Trần Thị Mai
+        changeType: ScheduleChangeType.SUBSTITUTE,
+        substituteTeacherId: createdTeachers[2].id, // TS. Lê Hoàng Nam dạy thay
+        reason: 'Bị ốm đột xuất, đề nghị TS. Lê Hoàng Nam dạy thay đúng giáo án tuần 12.',
+        status: ScheduleChangeStatus.PENDING,
+      },
+    });
+  }
+
+  if (dsaWeek11) {
+    const makeupDate = new Date(dsaWeek11.sessionDate);
+    makeupDate.setDate(makeupDate.getDate() + 4);
+
+    await prisma.scheduleChangeRequest.create({
+      data: {
+        classSectionId: classDSA.id,
+        sessionId: dsaWeek11.id,
+        requestedByTeacherId: createdTeachers[2].id,
+        changeType: ScheduleChangeType.RESCHEDULE,
+        reason: 'Phòng C3.102 bảo trì thiết bị máy chiếu, xin chuyển sang dạy bù cuối tuần.',
+        proposedDate: makeupDate,
+        proposedRoom: 'C3.204',
+        proposedStartPeriod: 1,
+        proposedEndPeriod: 3,
+        status: ScheduleChangeStatus.APPROVED,
+        adminNote: 'Phòng Đào tạo đã duyệt và bố trí phòng C3.204.',
+        reviewedById: adminUser.id,
+        reviewedAt: new Date(),
+      },
+    });
+
+    await prisma.attendanceSession.update({
+      where: { id: dsaWeek11.id },
+      data: {
+        status: SessionStatus.CANCELLED,
+        topic: `${dsaWeek11.topic || 'Tuần 11'} [Nghỉ - Đã chuyển lịch dạy bù]`,
+      },
+    });
+
+    await prisma.attendanceSession.create({
+      data: {
+        classSectionId: classDSA.id,
+        sessionNumber: 11,
+        sessionDate: makeupDate,
+        topic: '[Dạy bù Tuần 11] Cấu trúc dữ liệu & Giải thuật',
+        status: SessionStatus.SCHEDULED,
+        isMakeup: true,
+        makeupForSessionId: dsaWeek11.id,
+        roomOverride: 'C3.204',
+        startPeriodOverride: 1,
+        endPeriodOverride: 3,
+      },
+    });
+  }
+
+  // 13c. Phiên điểm danh QR/OTP mẫu đang mở cho Tuần 11 lớp IT001.N11 + 1 cảnh báo vi phạm GPS
+  if (webWeek11 && sv6) {
+    const activeCheckin = await prisma.checkinSession.create({
+      data: {
+        sessionId: webWeek11.id,
+        teacherId: createdTeachers[0].id,
+        secretSeed: crypto.randomBytes(24).toString('hex'),
+        rotationSeconds: 45,
+        durationMinutes: 120,
+        lateAfterMinutes: 60,
+        centerLat: 10.87,
+        centerLng: 106.803,
+        radiusMeters: 300,
+        checkIpEnabled: true,
+        isActive: true,
+        expiresAt: new Date(Date.now() + 120 * 60 * 1000),
+      },
+    });
+
+    await prisma.attendanceRecord.upsert({
+      where: { sessionId_studentId: { sessionId: webWeek11.id, studentId: sv6.id } },
+      update: {
+        status: AttendanceStatus.PRESENT,
+        isFlagged: true,
+        note: '[CỜ VI PHẠM] Vị trí GPS cách lớp học 1450m (vượt quá bán kính cho phép 300m).',
+        checkinIp: '113.161.72.18',
+        checkinLat: 10.883,
+        checkinLng: 106.803,
+      },
+      create: {
+        sessionId: webWeek11.id,
+        studentId: sv6.id,
+        status: AttendanceStatus.PRESENT,
+        isFlagged: true,
+        note: '[CỜ VI PHẠM] Vị trí GPS cách lớp học 1450m (vượt quá bán kính cho phép 300m).',
+        checkinIp: '113.161.72.18',
+        checkinLat: 10.883,
+        checkinLng: 106.803,
+      },
+    });
+
+    await prisma.checkinViolation.create({
+      data: {
+        checkinSessionId: activeCheckin.id,
+        sessionId: webWeek11.id,
+        studentId: sv6.id,
+        violationType: ViolationType.GPS_OUT_OF_RANGE,
+        details: 'Vị trí GPS cách lớp học 1450m (vượt quá bán kính cho phép 300m).',
+        ipAddress: '113.161.72.18',
+        lat: 10.883,
+        lng: 106.803,
+        distanceMeters: 1450,
+      },
+    });
+  }
 
   console.log('✅ Khởi tạo dữ liệu mẫu hoàn tất thành công!');
   console.log('====================================================');
