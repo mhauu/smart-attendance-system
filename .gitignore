@@ -30,6 +30,9 @@ yarn-error.log*
 coverage/
 .vitest/
 
+# Uploaded proof images
+backend/uploads/
+
 # Operating System & IDE
 .DS_Store
 Thumbs.db

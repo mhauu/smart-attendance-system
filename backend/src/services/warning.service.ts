@@ -24,11 +24,14 @@ export class WarningService {
           include: { student: true },
         },
         sessions: {
-          where: { sessionNumber: { lte: currentWeek } },
+          where: {
+            sessionNumber: { lte: currentWeek },
+            status: { not: 'CANCELLED' },
+          },
           include: {
             records: true,
           },
-          orderBy: { sessionNumber: 'asc' },
+          orderBy: [{ sessionNumber: 'asc' }, { isMakeup: 'asc' }],
         },
       },
     });
@@ -37,11 +40,13 @@ export class WarningService {
 
     const totalSessions = classSection.course.totalSessions; // 15
     const maxAbsentLimit = classSection.course.maxAbsentAllowed; // 3
+    const maxExcusedAllowed = classSection.course.maxExcusedAllowed ?? 2; // 2 buổi nghỉ có phép không tính cấm thi
 
     // 3. Quét từng sinh viên trong lớp tính đến tuần k
     for (const enr of classSection.enrollments) {
       const studentId = enr.studentId;
       let unexcusedCount = 0;
+      let excusedCount = 0;
       let consecutiveAbsences = 0;
       let maxConsecutive = 0;
 
@@ -54,23 +59,30 @@ export class WarningService {
           if (consecutiveAbsences > maxConsecutive) {
             maxConsecutive = consecutiveAbsences;
           }
+        } else if (record && record.status === 'EXCUSED_ABSENCE') {
+          excusedCount++;
+          consecutiveAbsences = 0;
         } else {
           consecutiveAbsences = 0;
         }
       }
+
+      // Nghỉ có phép tối đa maxExcusedAllowed (2 buổi) không tính vào cấm thi; phần vượt quá mới tính
+      const excessExcused = Math.max(0, excusedCount - maxExcusedAllowed);
+      const effectiveAbsentCount = unexcusedCount + excessExcused;
 
       // 4. Kích hoạt mức cảnh báo thông minh:
       let level: WarningLevel | null = null;
       let reason = '';
 
       // Kịch bản 1: ĐÃ VƯỢT NGƯỠNG CHO PHÉP (n >= maxAbsentLimit = 3) -> RED (CẤM THI)
-      if (unexcusedCount >= maxAbsentLimit) {
+      if (effectiveAbsentCount >= maxAbsentLimit) {
         level = WarningLevel.RED;
-        reason = `BỊ CẤM THI: Sinh viên đã vắng ${unexcusedCount} buổi (vượt ngưỡng 20% tại tuần ${currentWeek}). Chuyển trạng thái cấm thi học phần.`;
+        reason = `BỊ CẤM THI: Sinh viên đã vắng ${effectiveAbsentCount} buổi tính cấm thi (${unexcusedCount} không phép${excessExcused > 0 ? `, ${excessExcused} có phép vượt hạn mức` : ''}) tại tuần ${currentWeek}. Chuyển trạng thái cấm thi học phần.`;
         // Tự động cập nhật trạng thái Enrollment
         await prisma.enrollment.updateMany({
           where: { classSectionId, studentId },
-          data: { status: EnrollmentStatus.PROHIBITED_EXAM, notes: `Cấm thi do vắng ${unexcusedCount} buổi` },
+          data: { status: EnrollmentStatus.PROHIBITED_EXAM, notes: `Cấm thi do vắng ${effectiveAbsentCount} buổi` },
         });
       }
       // Kịch bản 2: NGUY CƠ BỎ HỌC (Nghỉ liên tiếp >= 3 buổi) -> DROP_RISK
@@ -79,12 +91,12 @@ export class WarningService {
         reason = `BÁO ĐỘNG NGUY CƠ BỎ HỌC: Sinh viên nghỉ học liên tiếp ${maxConsecutive} tuần tính đến tuần ${currentWeek}. Cần liên hệ hỗ trợ khẩn cấp.`;
       }
       // Kịch bản 3: CẢNH BÁO SỚM NGUY CƠ CAO (Vắng n >= 2 trước hoặc tại mốc giữa kỳ k <= 7) -> ORANGE
-      else if (unexcusedCount >= config.midtermMaxAbsent && currentWeek <= config.midtermCheckpointWeek) {
+      else if (effectiveAbsentCount >= config.midtermMaxAbsent && currentWeek <= config.midtermCheckpointWeek) {
         level = WarningLevel.ORANGE;
-        reason = `CẢNH BÁO SỚM TUẦN ${currentWeek}: Sinh viên đã vắng ${unexcusedCount} buổi (chỉ còn 1 buổi nữa là chạm ngưỡng cấm thi). Cần chấn chỉnh ngay.`;
+        reason = `CẢNH BÁO SỚM TUẦN ${currentWeek}: Sinh viên đã vắng ${effectiveAbsentCount} buổi (chỉ còn 1 buổi nữa là chạm ngưỡng cấm thi). Cần chấn chỉnh ngay.`;
       }
       // Kịch bản 4: NHẮC NHỞ NHẸ (Vắng 1 buổi) -> YELLOW
-      else if (unexcusedCount === 1) {
+      else if (effectiveAbsentCount === 1) {
         level = WarningLevel.YELLOW;
         reason = `NHẮC NHỞ: Sinh viên đã có 1 buổi vắng không phép tại tuần ${currentWeek}.`;
       }
@@ -100,7 +112,7 @@ export class WarningService {
             },
           },
           update: {
-            absentCount: unexcusedCount,
+            absentCount: effectiveAbsentCount,
             totalSessions,
             warningLevel: level,
             reason,
@@ -110,7 +122,7 @@ export class WarningService {
             studentId,
             classSectionId,
             weekNumber: currentWeek,
-            absentCount: unexcusedCount,
+            absentCount: effectiveAbsentCount,
             totalSessions,
             warningLevel: level,
             reason,

@@ -98,9 +98,12 @@ export class AcademicService {
       where.semesterId = filters.semesterId;
     }
 
-    // Nếu là giảng viên, chỉ xem lớp mình dạy
+    // Nếu là giảng viên, xem lớp mình dạy chính hoặc được phân công dạy thay
     if (filters.teacherId) {
-      where.teacherId = filters.teacherId;
+      where.OR = [
+        { teacherId: filters.teacherId },
+        { sessions: { some: { substituteTeacherId: filters.teacherId } } },
+      ];
     }
 
     // Nếu là sinh viên, chỉ xem lớp mình có ghi danh
@@ -145,7 +148,10 @@ export class AcademicService {
           orderBy: { student: { studentCode: 'asc' } },
         },
         sessions: {
-          orderBy: { sessionNumber: 'asc' },
+          include: {
+            substituteTeacher: { select: { id: true, teacherCode: true, fullName: true } },
+          },
+          orderBy: [{ sessionNumber: 'asc' }, { isMakeup: 'asc' }],
         },
         earlyWarnings: {
           where: { isResolved: false },

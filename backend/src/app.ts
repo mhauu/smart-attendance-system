@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import path from 'path';
 import rateLimit from 'express-rate-limit';
 import routes from './routes';
 import { errorHandler } from './middleware/errorHandler';
@@ -8,6 +9,7 @@ import { errorHandler } from './middleware/errorHandler';
 dotenv.config();
 
 const app = express();
+app.set('trust proxy', true);
 const PORT = process.env.PORT || 5000;
 
 // Security & Parsing Middleware
@@ -19,6 +21,9 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+
+// Static serving for uploaded proof images
+app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
 // Global rate limiting (tắt hoặc nới lỏng trong môi trường development để không bị nghẽn)
 const globalLimiter = rateLimit({
