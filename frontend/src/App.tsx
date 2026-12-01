@@ -27,6 +27,18 @@ const AnalyticsPage = React.lazy(() =>
 const ReportsPage = React.lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
 );
+const LeaveRequestsPage = React.lazy(() =>
+  import('./pages/LeaveRequestsPage').then((m) => ({ default: m.LeaveRequestsPage }))
+);
+const ScheduleChangesPage = React.lazy(() =>
+  import('./pages/ScheduleChangesPage').then((m) => ({ default: m.ScheduleChangesPage }))
+);
+const SmartCheckinPage = React.lazy(() =>
+  import('./pages/SmartCheckinPage').then((m) => ({ default: m.SmartCheckinPage }))
+);
+const ImportDataPage = React.lazy(() =>
+  import('./pages/ImportDataPage').then((m) => ({ default: m.ImportDataPage }))
+);
 
 export const App: React.FC = () => {
   const { loadUser } = useAuthStore();
@@ -48,6 +60,9 @@ export const App: React.FC = () => {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/classes" element={<ClassesPage />} />
               <Route path="/warnings" element={<WarningsPage />} />
+              <Route path="/leaves" element={<LeaveRequestsPage />} />
+              <Route path="/schedule-changes" element={<ScheduleChangesPage />} />
+              <Route path="/checkin" element={<SmartCheckinPage />} />
 
               {/* Dành cho Giảng viên & Phòng Đào tạo */}
               <Route element={<ProtectedRoute allowedRoles={['ADMIN', 'TEACHER']} />}>
@@ -55,6 +70,11 @@ export const App: React.FC = () => {
                 <Route path="/students" element={<StudentListPage />} />
                 <Route path="/analytics" element={<AnalyticsPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
+              </Route>
+
+              {/* Chỉ dành cho Phòng Đào tạo (Admin) */}
+              <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
+                <Route path="/import" element={<ImportDataPage />} />
               </Route>
             </Route>
           </Route>

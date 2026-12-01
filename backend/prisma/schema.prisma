@@ -30,7 +30,7 @@ enum SessionStatus {
   SCHEDULED   // Đã lên lịch
   IN_PROGRESS // Đang diễn ra
   COMPLETED   // Đã hoàn thành điểm danh
-  CANCELLED   // Đã hủy / Nghỉ lễ
+  CANCELLED   // Đã hủy / Nghỉ lễ / Đổi lịch
 }
 
 enum EnrollmentStatus {
@@ -44,6 +44,29 @@ enum WarningLevel {
   ORANGE     // Nguy cơ cao (sắp chạm ngưỡng cấm thi)
   RED        // Bị cấm thi (vắng >= quy định)
   DROP_RISK  // Nguy cơ bỏ học (nghỉ liên tiếp nhiều buổi)
+}
+
+enum LeaveRequestStatus {
+  PENDING    // Chờ giảng viên duyệt
+  APPROVED   // Đã duyệt (nghỉ có phép)
+  REJECTED   // Từ chối
+}
+
+enum ScheduleChangeType {
+  RESCHEDULE // Nghỉ và dạy bù ngày khác
+  SUBSTITUTE // Đổi giảng viên dạy thay
+}
+
+enum ScheduleChangeStatus {
+  PENDING    // Chờ Phòng Đào tạo (Admin) duyệt
+  APPROVED   // Đã duyệt
+  REJECTED   // Từ chối
+}
+
+enum ViolationType {
+  GPS_OUT_OF_RANGE // Ngoài phạm vi GPS trường học
+  DUPLICATE_IP     // Trùng địa chỉ IP với tài khoản khác
+  DUPLICATE_DEVICE // Trùng thiết bị với tài khoản khác
 }
 
 // ─── MODELS ────────────────────────────────────────────────────────────────
@@ -92,9 +115,13 @@ model Teacher {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  faculty       Faculty?  @relation(fields: [facultyId], references: [id], onDelete: SetNull)
-  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
-  classSections ClassSection[]
+  faculty                   Faculty?                @relation(fields: [facultyId], references: [id], onDelete: SetNull)
+  user                      User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  classSections             ClassSection[]
+  substituteSessions        AttendanceSession[]     @relation("SubstituteSessions")
+  requestedScheduleChanges  ScheduleChangeRequest[] @relation("RequestedByTeacher")
+  substituteScheduleChanges ScheduleChangeRequest[] @relation("SubstituteTeacher")
+  checkinSessions           CheckinSession[]
 
   @@map("teachers")
 }
@@ -112,10 +139,12 @@ model Student {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  user          User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
-  enrollments   Enrollment[]
+  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  enrollments       Enrollment[]
   attendanceRecords AttendanceRecord[]
-  earlyWarnings EarlyWarning[]
+  earlyWarnings     EarlyWarning[]
+  leaveRequests     LeaveRequest[]
+  checkinViolations CheckinViolation[]
 
   @@map("students")
 }
@@ -126,7 +155,8 @@ model Course {
   name              String    // Tên môn học
   credits           Int       @default(3) // Số tín chỉ
   totalSessions     Int       @default(15) @map("total_sessions") // 15 tuần học
-  maxAbsentAllowed  Int       @default(3) @map("max_absent_allowed") // Vắng tối đa 3 buổi (20%)
+  maxAbsentAllowed  Int       @default(3) @map("max_absent_allowed") // Vắng không phép tối đa 3 buổi (20%)
+  maxExcusedAllowed Int       @default(2) @map("max_excused_allowed") // Nghỉ có phép tối đa 2 buổi không tính cấm thi
   facultyId         String?   @map("faculty_id")
   description       String?
   createdAt         DateTime  @default(now()) @map("created_at")
@@ -168,12 +198,14 @@ model ClassSection {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  course        Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  semester      Semester  @relation(fields: [semesterId], references: [id], onDelete: Cascade)
-  teacher       Teacher   @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  enrollments   Enrollment[]
-  sessions      AttendanceSession[]
-  earlyWarnings EarlyWarning[]
+  course                 Course                  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  semester               Semester                @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  teacher                Teacher                 @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  enrollments            Enrollment[]
+  sessions               AttendanceSession[]
+  earlyWarnings          EarlyWarning[]
+  leaveRequests          LeaveRequest[]
+  scheduleChangeRequests ScheduleChangeRequest[]
 
   @@map("class_sections")
 }
@@ -194,35 +226,151 @@ model Enrollment {
 }
 
 model AttendanceSession {
-  id              String            @id @default(uuid())
-  classSectionId  String            @map("class_section_id")
-  sessionNumber   Int               @map("session_number") // Tuần học k (1..15)
-  sessionDate     DateTime          @map("session_date")
-  topic           String?           // Nội dung bài học tuần k
-  status          SessionStatus     @default(SCHEDULED)
-  createdAt       DateTime          @default(now()) @map("created_at")
-  updatedAt       DateTime          @updatedAt @map("updated_at")
+  id                  String        @id @default(uuid())
+  classSectionId      String        @map("class_section_id")
+  sessionNumber       Int           @map("session_number") // Tuần học k (1..15)
+  sessionDate         DateTime      @map("session_date")
+  topic               String?       // Nội dung bài học tuần k
+  status              SessionStatus @default(SCHEDULED)
+  isMakeup            Boolean       @default(false) @map("is_makeup")
+  makeupForSessionId  String?       @map("makeup_for_session_id")
+  substituteTeacherId String?       @map("substitute_teacher_id")
+  roomOverride        String?       @map("room_override")
+  startPeriodOverride Int?          @map("start_period_override")
+  endPeriodOverride   Int?          @map("end_period_override")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
 
-  classSection    ClassSection      @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
-  records         AttendanceRecord[]
+  classSection           ClassSection            @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
+  substituteTeacher      Teacher?                @relation("SubstituteSessions", fields: [substituteTeacherId], references: [id], onDelete: SetNull)
+  records                AttendanceRecord[]
+  leaveRequests          LeaveRequest[]
+  checkinSessions        CheckinSession[]
+  scheduleChangeRequests ScheduleChangeRequest[]
 
-  @@unique([classSectionId, sessionNumber])
+  @@unique([classSectionId, sessionNumber, isMakeup])
   @@map("attendance_sessions")
 }
 
 model AttendanceRecord {
-  id            String            @id @default(uuid())
-  sessionId     String            @map("session_id")
-  studentId     String            @map("student_id")
-  status        AttendanceStatus  @default(PRESENT)
-  note          String?           // Lý do vắng, nghỉ có phép
-  markedAt      DateTime          @default(now()) @map("marked_at")
+  id          String           @id @default(uuid())
+  sessionId   String           @map("session_id")
+  studentId   String           @map("student_id")
+  status      AttendanceStatus @default(PRESENT)
+  note        String?          // Lý do vắng, nghỉ có phép
+  isFlagged   Boolean          @default(false) @map("is_flagged") // Gắn cờ vi phạm điểm danh QR/OTP
+  checkinIp   String?          @map("checkin_ip")
+  checkinLat  Float?           @map("checkin_lat")
+  checkinLng  Float?           @map("checkin_lng")
+  deviceHash  String?          @map("device_hash")
+  markedAt    DateTime         @default(now()) @map("marked_at")
 
-  session       AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  student       Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  session     AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student     Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([sessionId, studentId])
   @@map("attendance_records")
+}
+
+// ─── MODULE 1: ĐƠN XIN NGHỈ HỌC CÓ MINH CHỨNG ──────────────────────────────
+
+model LeaveRequest {
+  id             String             @id @default(uuid())
+  studentId      String             @map("student_id")
+  classSectionId String             @map("class_section_id")
+  sessionId      String             @map("session_id")
+  reason         String
+  proofImageUrl  String?            @map("proof_image_url")
+  status         LeaveRequestStatus @default(PENDING)
+  teacherNote    String?            @map("teacher_note")
+  reviewedById   String?            @map("reviewed_by_id")
+  reviewedAt     DateTime?          @map("reviewed_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  student        Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classSection   ClassSection       @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
+  session        AttendanceSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, sessionId])
+  @@map("leave_requests")
+}
+
+// ─── MODULE 2: ĐIỂM DANH THÔNG MINH QR / OTP + IP & GPS ────────────────────
+
+model CheckinSession {
+  id               String   @id @default(uuid())
+  sessionId        String   @map("session_id")
+  teacherId        String   @map("teacher_id")
+  secretSeed       String   @map("secret_seed")
+  rotationSeconds  Int      @default(45) @map("rotation_seconds")
+  durationMinutes  Int      @default(15) @map("duration_minutes")
+  lateAfterMinutes Int      @default(10) @map("late_after_minutes")
+  centerLat        Float    @map("center_lat")
+  centerLng        Float    @map("center_lng")
+  radiusMeters     Int      @default(300) @map("radius_meters")
+  checkIpEnabled   Boolean  @default(true) @map("check_ip_enabled")
+  isActive         Boolean  @default(true) @map("is_active")
+  expiresAt        DateTime @map("expires_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  session          AttendanceSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  teacher          Teacher            @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  violations       CheckinViolation[]
+
+  @@map("checkin_sessions")
+}
+
+model CheckinViolation {
+  id               String        @id @default(uuid())
+  checkinSessionId String        @map("checkin_session_id")
+  sessionId        String        @map("session_id")
+  studentId        String        @map("student_id")
+  violationType    ViolationType @map("violation_type")
+  details          String
+  ipAddress        String?       @map("ip_address")
+  deviceHash       String?       @map("device_hash")
+  lat              Float?
+  lng              Float?
+  distanceMeters   Int?          @map("distance_meters")
+  isResolved       Boolean       @default(false) @map("is_resolved")
+  resolutionAction String?       @map("resolution_action") // APPROVED | REJECTED
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  checkinSession   CheckinSession @relation(fields: [checkinSessionId], references: [id], onDelete: Cascade)
+  student          Student        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@map("checkin_violations")
+}
+
+// ─── MODULE 3: ĐƠN THAY ĐỔI LỊCH DẠY (DẠY BÙ / DẠY THAY) ───────────────────
+
+model ScheduleChangeRequest {
+  id                   String               @id @default(uuid())
+  classSectionId       String               @map("class_section_id")
+  sessionId            String               @map("session_id")
+  requestedByTeacherId String               @map("requested_by_teacher_id")
+  changeType           ScheduleChangeType   @map("change_type")
+  reason               String
+  proposedDate         DateTime?            @map("proposed_date")
+  proposedRoom         String?              @map("proposed_room")
+  proposedStartPeriod  Int?                 @map("proposed_start_period")
+  proposedEndPeriod    Int?                 @map("proposed_end_period")
+  substituteTeacherId  String?              @map("substitute_teacher_id")
+  status               ScheduleChangeStatus @default(PENDING)
+  adminNote            String?              @map("admin_note")
+  reviewedById         String?              @map("reviewed_by_id")
+  reviewedAt           DateTime?            @map("reviewed_at")
+  createdAt            DateTime             @default(now()) @map("created_at")
+  updatedAt            DateTime             @updatedAt @map("updated_at")
+
+  classSection         ClassSection         @relation(fields: [classSectionId], references: [id], onDelete: Cascade)
+  session              AttendanceSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  requestedByTeacher   Teacher              @relation("RequestedByTeacher", fields: [requestedByTeacherId], references: [id], onDelete: Cascade)
+  substituteTeacher    Teacher?             @relation("SubstituteTeacher", fields: [substituteTeacherId], references: [id], onDelete: SetNull)
+
+  @@map("schedule_change_requests")
 }
 
 // Module Cảnh báo sớm (Early Warning System): Nghỉ n lần tại thời điểm tuần k
@@ -250,9 +398,13 @@ model WarningRuleConfig {
   id                    String    @id @default(uuid())
   name                  String    @default("Quy chế đào tạo chuẩn")
   maxAbsentPercent      Float     @default(20.0) @map("max_absent_percent") // Vắng >= 20% -> Cấm thi
+  maxExcusedAllowed     Int       @default(2) @map("max_excused_allowed")   // Nghỉ có phép tối đa 2 buổi/môn
   consecutiveAbsentMax  Int       @default(3) @map("consecutive_absent_max") // Nghỉ 3 tuần liên tiếp -> Cảnh báo bỏ học
   midtermCheckpointWeek Int       @default(7) @map("midterm_checkpoint_week") // Tuần k mốc giữa kỳ
   midtermMaxAbsent      Int       @default(2) @map("midterm_max_absent")     // Đến tuần k mà vắng >= n -> Báo động vàng/cam
+  campusLat             Float     @default(10.8700) @map("campus_lat")       // Vĩ độ mặc định của trường
+  campusLng             Float     @default(106.8030) @map("campus_lng")      // Kinh độ mặc định của trường
+  campusRadiusMeters    Int       @default(300) @map("campus_radius_meters") // Bán kính cho phép (mét)
   updatedAt             DateTime  @updatedAt @map("updated_at")
 
   @@map("warning_rule_configs")

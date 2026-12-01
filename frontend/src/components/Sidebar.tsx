@@ -13,6 +13,10 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
+  QrCode,
+  FileText,
+  CalendarClock,
+  Upload,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -115,6 +119,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </NavLink>
             )}
 
+            <NavLink to="/checkin" onClick={onCloseMobile} className={navItemClass} title="Điểm danh QR / OTP">
+              <QrCode className="w-4 h-4 shrink-0 text-[#A8D0E6]" />
+              {!collapsed && <span>{role === 'STUDENT' ? 'Điểm danh QR / OTP' : 'Chiếu QR / OTP'}</span>}
+            </NavLink>
+
+            <NavLink to="/leaves" onClick={onCloseMobile} className={navItemClass} title="Đơn xin nghỉ học">
+              <FileText className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Đơn xin nghỉ học</span>}
+            </NavLink>
+
+            <NavLink to="/schedule-changes" onClick={onCloseMobile} className={navItemClass} title="Thay đổi lịch dạy">
+              <CalendarClock className="w-4 h-4 shrink-0" />
+              {!collapsed && <span>Đổi lịch / Dạy bù</span>}
+            </NavLink>
+
             <NavLink to="/warnings" onClick={onCloseMobile} className={navItemClass} title="Cảnh báo học vụ">
               <AlertTriangle className="w-4 h-4 shrink-0 text-[#F8E9A1]" />
               {!collapsed && <span>Cảnh báo học vụ</span>}
@@ -150,6 +169,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 {!collapsed && <span>Báo cáo & Xuất file</span>}
               </NavLink>
+              {role === 'ADMIN' && (
+                <NavLink to="/import" onClick={onCloseMobile} className={navItemClass} title="Import Excel 2 Sheet">
+                  <Upload className="w-4 h-4 shrink-0 text-[#F8E9A1]" />
+                  {!collapsed && <span>Import Excel (2 Sheet)</span>}
+                </NavLink>
+              )}
             </nav>
           </div>
         )}

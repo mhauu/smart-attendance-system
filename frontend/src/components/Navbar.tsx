@@ -12,6 +12,10 @@ interface NavbarProps {
 const ROUTE_META: Record<string, { title: string; breadcrumb: string }> = {
   '/dashboard': { title: 'Tổng quan Học vụ', breadcrumb: 'Bảng điều khiển' },
   '/attendance': { title: 'Quản lý Điểm danh', breadcrumb: 'Điểm danh sinh viên' },
+  '/checkin': { title: 'Điểm danh Thông minh QR / OTP', breadcrumb: 'Điểm danh QR / OTP' },
+  '/leaves': { title: 'Đơn Xin Nghỉ Học Có Phép', breadcrumb: 'Đơn xin nghỉ học' },
+  '/schedule-changes': { title: 'Quản lý Thay đổi Lịch dạy & Dạy bù', breadcrumb: 'Đổi lịch / Dạy bù' },
+  '/import': { title: 'Import Dữ liệu Đào tạo (Excel 2 Sheet)', breadcrumb: 'Import Excel' },
   '/warnings': { title: 'Trung tâm Cảnh báo Sớm', breadcrumb: 'Cảnh báo học vụ' },
   '/analytics': { title: 'Phân tích Dữ liệu Học vụ', breadcrumb: 'Phân tích & Xu thế' },
   '/reports': { title: 'Trung tâm Xuất Báo cáo', breadcrumb: 'Báo cáo & Xuất file' },
