@@ -18,17 +18,20 @@ import {
   Users,
 } from 'lucide-react';
 
-function getOrCreateDeviceHash(): string {
-  const key = 'edu_device_hash';
-  let hash = localStorage.getItem(key);
-  if (!hash) {
-    const raw = `${navigator.userAgent}-${screen.width}x${screen.height}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
-    hash = btoa(raw).slice(0, 32);
-    localStorage.setItem(key, hash);
-  }
-  return hash;
+function getOrCreateDeviceId(): string {
+  // The old key may contain a truncated user-agent prefix shared by other browsers.
+  const key = 'edu_device_id_v2';
+  const storedId = localStorage.getItem(key);
+  if (storedId) return storedId;
+
+  // randomUUID requires a secure context. Keep HTTP development usable too.
+  const deviceId =
+    crypto.randomUUID?.() ??
+    Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+      byte.toString(16).padStart(2, '0')
+    ).join('');
+  localStorage.setItem(key, deviceId);
+  return deviceId;
 }
 
 export const SmartCheckinPage: React.FC = () => {
@@ -101,17 +104,21 @@ export const SmartCheckinPage: React.FC = () => {
 
   // ─── TEACHER POLLING (ONLY WHEN LIVE SESSION IS ACTIVE) ───
   useEffect(() => {
-    if (!liveState?.id || !liveState?.isActive) return;
+    if (!liveState?.id || !liveState?.isActive || closing) return;
+    const controller = new AbortController();
     const interval = setInterval(async () => {
       try {
-        const res = await api.get(`/checkin/${liveState.id}/live`);
-        setLiveState(res.data.data);
+        const res = await api.get(`/checkin/${liveState.id}/live`, { signal: controller.signal });
+        if (!controller.signal.aborted) setLiveState(res.data.data);
       } catch {
         // Ignore transient poll errors
       }
     }, 3000);
-    return () => clearInterval(interval);
-  }, [liveState?.id, liveState?.isActive]);
+    return () => {
+      clearInterval(interval);
+      controller.abort();
+    };
+  }, [liveState?.id, liveState?.isActive, closing]);
 
   // ─── CLEANUP QR SCANNER ON UNMOUNT / TAB CHANGE ───────────
   useEffect(() => {
@@ -190,6 +197,7 @@ export const SmartCheckinPage: React.FC = () => {
   const handleCloseCheckin = async (markAbsentForMissing: boolean) => {
     if (!liveState?.id) return;
     setClosing(true);
+    setErrorMsg('');
     try {
       await api.post(`/checkin/${liveState.id}/close`, { markAbsentForMissing });
       const res = await api.get(`/checkin/${liveState.id}/live`);
@@ -224,7 +232,7 @@ export const SmartCheckinPage: React.FC = () => {
         otp: otp.trim(),
         lat: gps.lat,
         lng: gps.lng,
-        deviceHash: getOrCreateDeviceHash(),
+        deviceHash: getOrCreateDeviceId(),
       });
       setCheckinResult(res.data.data);
       setOtpInput('');
@@ -637,7 +645,7 @@ export const SmartCheckinPage: React.FC = () => {
 
           <button
             type="button"
-            disabled={opening || !selectedSessionId}
+            disabled={opening || closing || !selectedSessionId}
             onClick={handleOpenCheckin}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#24305E] hover:bg-[#374785] text-white text-xs font-bold rounded-lg transition-colors"
           >
@@ -697,15 +705,15 @@ export const SmartCheckinPage: React.FC = () => {
               <div className="w-full flex flex-col sm:flex-row gap-2 pt-2">
                 <button
                   type="button"
-                  disabled={closing}
+                  disabled={closing || opening}
                   onClick={() => handleCloseCheckin(false)}
                   className="flex-1 py-2.5 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5"
                 >
-                  <Power className="w-4 h-4" /> Đóng phiên
+                  <Power className="w-4 h-4" /> Đóng phiên không lưu
                 </button>
                 <button
                   type="button"
-                  disabled={closing}
+                  disabled={closing || opening}
                   onClick={() => handleCloseCheckin(true)}
                   className="flex-1 py-2.5 bg-[#F76C6C] hover:bg-rose-600 text-white text-xs font-bold rounded-lg"
                 >

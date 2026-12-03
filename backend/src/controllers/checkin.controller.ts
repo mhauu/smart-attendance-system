@@ -28,6 +28,10 @@ const resolveViolationSchema = z.object({
   action: z.enum(['APPROVED', 'REJECTED']),
 });
 
+const closeSessionSchema = z.object({
+  markAbsentForMissing: z.boolean().default(false),
+});
+
 function extractClientIp(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
   let ip =
@@ -67,10 +71,12 @@ export class CheckinController {
 
   async closeSession(req: Request, res: Response, next: NextFunction) {
     try {
-      const markAbsentForMissing = Boolean(req.body?.markAbsentForMissing);
+      const { markAbsentForMissing } = closeSessionSchema.parse(req.body ?? {});
       const data = await checkinService.closeCheckinSession(
         req.params.checkinSessionId,
-        markAbsentForMissing
+        markAbsentForMissing,
+        req.user?.teacherId || '',
+        req.user!.role
       );
       sendSuccess(res, data, 'Đã đóng phiên điểm danh.');
     } catch (error) {

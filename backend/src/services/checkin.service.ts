@@ -1,10 +1,116 @@
 import crypto from 'crypto';
 import { prisma } from '../lib/prisma';
-import { AttendanceStatus, SessionStatus, ViolationType } from '@prisma/client';
+import {
+  AttendanceRecord,
+  AttendanceStatus,
+  CheckinSession,
+  Prisma,
+  SessionStatus,
+  ViolationType,
+} from '@prisma/client';
 import { AppError } from '../middleware/errorHandler';
 import { WarningService } from './warning.service';
 
 const warningService = new WarningService();
+
+const CHECKIN_NOTE = 'Điểm danh QR/OTP hợp lệ';
+const FLAGGED_NOTE_PREFIX = '[CỜ VI PHẠM] ';
+const APPROVED_NOTE = 'Giảng viên đã xác nhận hợp lệ sau cảnh báo vi phạm';
+const REJECTED_NOTE = 'Hủy điểm danh do vi phạm IP/GPS';
+
+type AttendanceSnapshot = Pick<
+  AttendanceRecord,
+  'status' | 'note' | 'isFlagged' | 'checkinIp' | 'checkinLat' | 'checkinLng' | 'deviceHash'
+> & { markedAt: string };
+
+type AttendanceChanges = {
+  includesLegacyRecords?: boolean;
+  records: Record<string, { submittedAt: string; previous: AttendanceSnapshot | null }>;
+};
+
+function getAttendanceChanges(value: Prisma.JsonValue): AttendanceChanges {
+  return (value as AttendanceChanges | null) ?? {
+    includesLegacyRecords: true,
+    records: {},
+  };
+}
+
+function legacyCheckinRecords(session: CheckinSession): Prisma.AttendanceRecordWhereInput {
+  return {
+    sessionId: session.sessionId,
+    checkinIp: { not: null },
+    markedAt: { gte: session.createdAt, lte: session.expiresAt },
+    OR: [
+      { note: { in: [CHECKIN_NOTE, APPROVED_NOTE, REJECTED_NOTE] } },
+      { note: { startsWith: FLAGGED_NOTE_PREFIX } },
+    ],
+  };
+}
+
+// Serialize closing, submissions, and violation decisions for the same QR session.
+async function lockCheckinSession(tx: Prisma.TransactionClient, id: string) {
+  const [session] = await tx.$queryRaw<Array<{ isActive: boolean; attendanceChanges: Prisma.JsonValue }>>`
+    SELECT is_active AS "isActive", attendance_changes AS "attendanceChanges"
+    FROM checkin_sessions WHERE id = ${id} FOR UPDATE
+  `;
+  return session;
+}
+
+async function discardCheckinAttendance(tx: Prisma.TransactionClient, session: CheckinSession) {
+  const changes = getAttendanceChanges(session.attendanceChanges);
+  const newRecords: Prisma.AttendanceRecordWhereInput[] = [];
+  for (const [studentId, { submittedAt, previous }] of Object.entries(changes.records)) {
+    // A later manual edit or leave approval supersedes the QR submission.
+    const where = { sessionId: session.sessionId, studentId, markedAt: new Date(submittedAt) };
+    if (previous) {
+      await tx.attendanceRecord.updateMany({
+        where,
+        data: { ...previous, markedAt: new Date(previous.markedAt) },
+      });
+    } else {
+      newRecords.push(where);
+    }
+  }
+
+  if (changes.includesLegacyRecords) {
+    newRecords.push({
+      ...legacyCheckinRecords(session),
+      studentId: { notIn: Object.keys(changes.records) },
+    });
+  }
+  if (newRecords.length > 0) {
+    await tx.attendanceRecord.deleteMany({ where: { OR: newRecords } });
+  }
+  await tx.checkinViolation.deleteMany({ where: { checkinSessionId: session.id } });
+}
+
+async function recordCheckinChange(
+  tx: Prisma.TransactionClient,
+  session: CheckinSession,
+  changes: AttendanceChanges,
+  studentId: string,
+  existingRecord: AttendanceRecord | null,
+  submittedAt: Date
+) {
+  const existingChange = changes.records[studentId];
+  let previous = existingChange?.previous ?? null;
+  if (existingRecord && existingRecord.markedAt.toISOString() !== existingChange?.submittedAt) {
+    const isLegacyCheckin = changes.includesLegacyRecords && !existingChange &&
+      await tx.attendanceRecord.count({
+        where: { ...legacyCheckinRecords(session), id: existingRecord.id },
+      });
+    if (!isLegacyCheckin) {
+      const { status, note, isFlagged, checkinIp, checkinLat, checkinLng, deviceHash, markedAt } = existingRecord;
+      previous = { status, note, isFlagged, checkinIp, checkinLat, checkinLng, deviceHash, markedAt: markedAt.toISOString() };
+    }
+  }
+
+  changes.records[studentId] = { submittedAt: submittedAt.toISOString(), previous };
+  await tx.checkinSession.update({
+    where: { id: session.id },
+    data: { attendanceChanges: changes },
+  });
+}
 
 /**
  * Tính khoảng cách giữa 2 tọa độ GPS theo công thức Haversine (đơn vị: mét)
@@ -121,7 +227,7 @@ export class CheckinService {
     // Đóng các phiên check-in cũ đang mở của buổi này (nếu có)
     await prisma.checkinSession.updateMany({
       where: { sessionId: input.sessionId, isActive: true },
-      data: { isActive: false },
+      data: { isActive: false, attendanceChanges: Prisma.DbNull },
     });
 
     const expiresAt = new Date(Date.now() + durationMinutes * 60 * 1000);
@@ -140,6 +246,7 @@ export class CheckinService {
         radiusMeters,
         checkIpEnabled,
         isActive: true,
+        attendanceChanges: { records: {} },
         expiresAt,
       },
     });
@@ -236,59 +343,76 @@ export class CheckinService {
     };
   }
 
-  /**
-   * Đóng phiên điểm danh & đánh dấu vắng không phép cho các SV chưa điểm danh (tùy chọn)
-   */
-  async closeCheckinSession(checkinSessionId: string, markAbsentForMissing = false) {
-    const cs = await prisma.checkinSession.findUnique({
-      where: { id: checkinSessionId },
-      include: {
-        session: {
-          include: {
-            classSection: { include: { enrollments: true } },
-            records: true,
-          },
-        },
-      },
-    });
-
-    if (!cs) {
-      throw new AppError('Không tìm thấy phiên điểm danh.', 404, 'CHECKIN_SESSION_NOT_FOUND');
-    }
-
-    await prisma.$transaction(async (tx) => {
-      await tx.checkinSession.update({
+  async closeCheckinSession(
+    checkinSessionId: string,
+    markAbsentForMissing: boolean,
+    teacherId: string,
+    role: string
+  ) {
+    const completedSession = await prisma.$transaction(async (tx) => {
+      await lockCheckinSession(tx, checkinSessionId);
+      const cs = await tx.checkinSession.findUnique({
         where: { id: checkinSessionId },
-        data: { isActive: false },
+        include: { session: { include: { classSection: true } } },
       });
 
-      if (markAbsentForMissing) {
-        const recordedIds = new Set(cs.session.records.map((r) => r.studentId));
-        const missingStudents = cs.session.classSection.enrollments.filter(
-          (e) => !recordedIds.has(e.studentId)
-        );
-        for (const enr of missingStudents) {
-          await tx.attendanceRecord.create({
-            data: {
-              sessionId: cs.sessionId,
-              studentId: enr.studentId,
-              status: AttendanceStatus.UNEXCUSED_ABSENCE,
-              note: 'Không điểm danh trong phiên QR/OTP',
-            },
-          });
-        }
+      if (!cs) {
+        throw new AppError('Không tìm thấy phiên điểm danh.', 404, 'CHECKIN_SESSION_NOT_FOUND');
+      }
+      if (
+        role === 'TEACHER' &&
+        cs.session.classSection.teacherId !== teacherId &&
+        cs.session.substituteTeacherId !== teacherId
+      ) {
+        throw new AppError('Bạn không có quyền đóng điểm danh cho lớp học phần này.', 403, 'FORBIDDEN');
+      }
+      if (!cs.isActive) return null;
+
+      await tx.checkinSession.update({
+        where: { id: checkinSessionId },
+        data: { isActive: false, attendanceChanges: Prisma.DbNull },
+      });
+
+      if (!markAbsentForMissing) {
+        await discardCheckinAttendance(tx, cs);
+        return null;
       }
 
+      const records = await tx.attendanceRecord.findMany({
+        where: { sessionId: cs.sessionId },
+        select: { studentId: true },
+      });
+      const missingStudents = await tx.enrollment.findMany({
+        where: {
+          classSectionId: cs.session.classSectionId,
+          studentId: { notIn: records.map((record) => record.studentId) },
+        },
+        select: { studentId: true },
+      });
+      if (missingStudents.length > 0) {
+        await tx.attendanceRecord.createMany({
+          data: missingStudents.map(({ studentId }) => ({
+            sessionId: cs.sessionId,
+            studentId,
+            status: AttendanceStatus.UNEXCUSED_ABSENCE,
+            note: 'Không điểm danh trong phiên QR/OTP',
+          })),
+          skipDuplicates: true,
+        });
+      }
       await tx.attendanceSession.update({
         where: { id: cs.sessionId },
         data: { status: SessionStatus.COMPLETED },
       });
-    });
+      return cs.session;
+    }, { timeout: 20000 });
 
-    await warningService.evaluateClassAttendance(
-      cs.session.classSectionId,
-      cs.session.sessionNumber
-    );
+    if (completedSession) {
+      await warningService.evaluateClassAttendance(
+        completedSession.classSectionId,
+        completedSession.sessionNumber
+      );
+    }
 
     return { closed: true };
   }
@@ -440,123 +564,130 @@ export class CheckinService {
       );
     }
 
-    // Kiểm tra xem sinh viên đã điểm danh buổi này chưa
-    const existingRecord = await prisma.attendanceRecord.findUnique({
-      where: {
-        sessionId_studentId: {
-          sessionId: cs.sessionId,
-          studentId,
-        },
-      },
-    });
-    if (existingRecord && (existingRecord.status === 'PRESENT' || existingRecord.status === 'LATE')) {
-      throw new AppError('Bạn đã điểm danh thành công cho buổi học này rồi.', 409, 'ALREADY_CHECKED_IN');
-    }
-
-    // Xác định trạng thái CÓ MẶT hay ĐI TRỄ
-    const elapsedMinutes = (now.getTime() - cs.createdAt.getTime()) / (60 * 1000);
-    const status =
-      elapsedMinutes > cs.lateAfterMinutes ? AttendanceStatus.LATE : AttendanceStatus.PRESENT;
-
-    // ─── KIỂM TRA VI PHẠM GPS, THIẾT BỊ VÀ IP ───
-    const violationsToCreate: Array<{
-      violationType: ViolationType;
-      details: string;
-      distanceMeters?: number;
-    }> = [];
-
-    let distanceMeters: number | undefined;
-    if (typeof input.lat === 'number' && typeof input.lng === 'number') {
-      distanceMeters = calculateDistanceMeters(cs.centerLat, cs.centerLng, input.lat, input.lng);
-      if (distanceMeters > cs.radiusMeters) {
-        violationsToCreate.push({
-          violationType: ViolationType.GPS_OUT_OF_RANGE,
-          distanceMeters,
-          details: `Vị trí GPS cách lớp học ${distanceMeters}m (vượt quá bán kính cho phép ${cs.radiusMeters}m).`,
-        });
+    const session = cs;
+    return prisma.$transaction(async (tx) => {
+      const lockedSession = await lockCheckinSession(tx, session.id);
+      const submittedAt = new Date();
+      if (!lockedSession?.isActive || submittedAt > session.expiresAt) {
+        throw new AppError('Phiên điểm danh đã đóng hoặc đã hết thời gian.', 400, 'CHECKIN_EXPIRED');
       }
-    } else {
-      violationsToCreate.push({
-        violationType: ViolationType.GPS_OUT_OF_RANGE,
-        details: 'Không thu thập được tọa độ GPS từ thiết bị khi điểm danh.',
-      });
-    }
 
-    // Kiểm tra các bản ghi điểm danh khác trong cùng buổi học
-    const otherRecords = await prisma.attendanceRecord.findMany({
-      where: {
-        sessionId: cs.sessionId,
-        studentId: { not: studentId },
-      },
-      include: {
-        student: { select: { studentCode: true, fullName: true } },
-      },
-    });
-
-    if (input.deviceHash) {
-      const sameDevice = otherRecords.find((r) => r.deviceHash && r.deviceHash === input.deviceHash);
-      if (sameDevice) {
-        violationsToCreate.push({
-          violationType: ViolationType.DUPLICATE_DEVICE,
-          details: `Phát hiện điểm danh hộ: Trùng thiết bị với tài khoản ${sameDevice.student.studentCode} (${sameDevice.student.fullName}).`,
-        });
-      }
-    }
-
-    if (cs.checkIpEnabled && input.ipAddress) {
-      const sameIp = otherRecords.find((r) => r.checkinIp && r.checkinIp === input.ipAddress);
-      if (sameIp) {
-        violationsToCreate.push({
-          violationType: ViolationType.DUPLICATE_IP,
-          details: `Cảnh báo trùng địa chỉ IP (${input.ipAddress}) với tài khoản ${sameIp.student.studentCode} (${sameIp.student.fullName}).`,
-        });
-      }
-    }
-
-    const isFlagged = violationsToCreate.length > 0;
-    const violationNote = isFlagged
-      ? `[CỜ VI PHẠM] ${violationsToCreate.map((v) => v.details).join(' | ')}`
-      : 'Điểm danh QR/OTP hợp lệ';
-
-    // Ghi nhận tạm vào AttendanceRecord + lưu bảng CheckinViolation
-    const result = await prisma.$transaction(async (tx) => {
-      const record = await tx.attendanceRecord.upsert({
+      // Kiểm tra xem sinh viên đã điểm danh buổi này chưa
+      const existingRecord = await tx.attendanceRecord.findUnique({
         where: {
           sessionId_studentId: {
-            sessionId: cs!.sessionId,
+            sessionId: session.sessionId,
             studentId,
           },
         },
-        update: {
-          status,
-          note: violationNote,
-          isFlagged,
-          checkinIp: input.ipAddress,
-          checkinLat: input.lat ?? null,
-          checkinLng: input.lng ?? null,
-          deviceHash: input.deviceHash || null,
-          markedAt: now,
+      });
+      if (existingRecord && (existingRecord.status === 'PRESENT' || existingRecord.status === 'LATE')) {
+        throw new AppError('Bạn đã điểm danh thành công cho buổi học này rồi.', 409, 'ALREADY_CHECKED_IN');
+      }
+
+      // Xác định trạng thái CÓ MẶT hay ĐI TRỄ
+      const elapsedMinutes = (submittedAt.getTime() - session.createdAt.getTime()) / (60 * 1000);
+      const status =
+        elapsedMinutes > session.lateAfterMinutes ? AttendanceStatus.LATE : AttendanceStatus.PRESENT;
+
+      // ─── KIỂM TRA VI PHẠM GPS, THIẾT BỊ VÀ IP ───
+      const violationsToCreate: Array<{
+        violationType: ViolationType;
+        details: string;
+        distanceMeters?: number;
+      }> = [];
+
+      let distanceMeters: number | undefined;
+      if (typeof input.lat === 'number' && typeof input.lng === 'number') {
+        distanceMeters = calculateDistanceMeters(session.centerLat, session.centerLng, input.lat, input.lng);
+        if (distanceMeters > session.radiusMeters) {
+          violationsToCreate.push({
+            violationType: ViolationType.GPS_OUT_OF_RANGE,
+            distanceMeters,
+            details: `Vị trí GPS cách lớp học ${distanceMeters}m (vượt quá bán kính cho phép ${session.radiusMeters}m).`,
+          });
+        }
+      } else {
+        violationsToCreate.push({
+          violationType: ViolationType.GPS_OUT_OF_RANGE,
+          details: 'Không thu thập được tọa độ GPS từ thiết bị khi điểm danh.',
+        });
+      }
+
+      // Kiểm tra các bản ghi điểm danh khác trong cùng buổi học
+      const otherRecords = await tx.attendanceRecord.findMany({
+        where: {
+          sessionId: session.sessionId,
+          studentId: { not: studentId },
         },
-        create: {
-          sessionId: cs!.sessionId,
-          studentId,
-          status,
-          note: violationNote,
-          isFlagged,
-          checkinIp: input.ipAddress,
-          checkinLat: input.lat ?? null,
-          checkinLng: input.lng ?? null,
-          deviceHash: input.deviceHash || null,
-          markedAt: now,
+        include: {
+          student: { select: { studentCode: true, fullName: true } },
         },
       });
+
+      if (input.deviceHash) {
+        const sameDevice = otherRecords.find((r) => r.deviceHash && r.deviceHash === input.deviceHash);
+        if (sameDevice) {
+          violationsToCreate.push({
+            violationType: ViolationType.DUPLICATE_DEVICE,
+            details: `Phát hiện điểm danh hộ: Trùng thiết bị với tài khoản ${sameDevice.student.studentCode} (${sameDevice.student.fullName}).`,
+          });
+        }
+      }
+
+      if (session.checkIpEnabled && input.ipAddress) {
+        const sameIp = otherRecords.find((r) => r.checkinIp && r.checkinIp === input.ipAddress);
+        if (sameIp) {
+          violationsToCreate.push({
+            violationType: ViolationType.DUPLICATE_IP,
+            details: `Cảnh báo trùng địa chỉ IP (${input.ipAddress}) với tài khoản ${sameIp.student.studentCode} (${sameIp.student.fullName}).`,
+          });
+        }
+      }
+
+      const isFlagged = violationsToCreate.length > 0;
+      const violationNote = isFlagged
+        ? FLAGGED_NOTE_PREFIX + violationsToCreate.map((v) => v.details).join(' | ')
+        : CHECKIN_NOTE;
+
+      // Ghi nhận tạm vào AttendanceRecord + lưu bảng CheckinViolation
+      await recordCheckinChange(
+        tx,
+        session,
+        getAttendanceChanges(lockedSession.attendanceChanges),
+        studentId,
+        existingRecord,
+        submittedAt
+      );
+      const attendance = {
+        status,
+        note: violationNote,
+        isFlagged,
+        checkinIp: input.ipAddress,
+        checkinLat: input.lat ?? null,
+        checkinLng: input.lng ?? null,
+        deviceHash: input.deviceHash || null,
+        markedAt: submittedAt,
+      };
+      const saved = existingRecord
+        ? await tx.attendanceRecord.updateMany({
+            where: { id: existingRecord.id, markedAt: existingRecord.markedAt },
+            data: attendance,
+          })
+        : await tx.attendanceRecord.createMany({
+            data: { ...attendance, sessionId: session.sessionId, studentId },
+            skipDuplicates: true,
+          });
+      if (saved.count === 0) {
+        throw new AppError('Kết quả điểm danh vừa được cập nhật. Vui lòng thử lại.', 409, 'ATTENDANCE_CHANGED');
+      }
 
       const createdViolations = [];
       for (const v of violationsToCreate) {
         const cv = await tx.checkinViolation.create({
           data: {
-            checkinSessionId: cs!.id,
-            sessionId: cs!.sessionId,
+            checkinSessionId: session.id,
+            sessionId: session.sessionId,
             studentId,
             violationType: v.violationType,
             details: v.details,
@@ -570,24 +701,22 @@ export class CheckinService {
         createdViolations.push(cv);
       }
 
-      return { record, createdViolations };
+      return {
+        checkedIn: true,
+        status,
+        isFlagged,
+        distanceMeters: distanceMeters ?? null,
+        sectionCode: session.session.classSection.sectionCode,
+        courseName: session.session.classSection.course.name,
+        sessionNumber: session.session.sessionNumber,
+        violations: createdViolations,
+        studentAlert: isFlagged
+          ? `CẢNH BÁO VI PHẠM ĐIỂM DANH: Hệ thống đã ghi nhận tạm nhưng gắn cờ vi phạm và gửi thông báo về giảng viên (${violationsToCreate
+              .map((v) => v.details)
+              .join(' ')})`
+          : null,
+      };
     });
-
-    return {
-      checkedIn: true,
-      status,
-      isFlagged,
-      distanceMeters: distanceMeters ?? null,
-      sectionCode: cs.session.classSection.sectionCode,
-      courseName: cs.session.classSection.course.name,
-      sessionNumber: cs.session.sessionNumber,
-      violations: result.createdViolations,
-      studentAlert: isFlagged
-        ? `CẢNH BÁO VI PHẠM ĐIỂM DANH: Hệ thống đã ghi nhận tạm nhưng gắn cờ vi phạm và gửi thông báo về giảng viên (${violationsToCreate
-            .map((v) => v.details)
-            .join(' ')})`
-        : null,
-    };
   }
 
   /**
@@ -605,9 +734,10 @@ export class CheckinService {
       throw new AppError('Không tìm thấy bản ghi vi phạm.', 404, 'VIOLATION_NOT_FOUND');
     }
 
-    await prisma.$transaction(async (tx) => {
+    const isFinalized = await prisma.$transaction(async (tx) => {
+      const session = await lockCheckinSession(tx, violation.checkinSessionId);
       // Xử lý tất cả các vi phạm của cùng SV trong phiên này
-      await tx.checkinViolation.updateMany({
+      const updatedViolations = await tx.checkinViolation.updateMany({
         where: {
           checkinSessionId: violation.checkinSessionId,
           studentId: violation.studentId,
@@ -617,34 +747,25 @@ export class CheckinService {
           resolutionAction: action,
         },
       });
-
-      if (action === 'APPROVED') {
-        await tx.attendanceRecord.updateMany({
-          where: {
-            sessionId: violation.sessionId,
-            studentId: violation.studentId,
-          },
-          data: {
-            isFlagged: false,
-            note: 'Giảng viên đã xác nhận hợp lệ sau cảnh báo vi phạm',
-          },
-        });
-      } else {
-        await tx.attendanceRecord.updateMany({
-          where: {
-            sessionId: violation.sessionId,
-            studentId: violation.studentId,
-          },
-          data: {
-            status: AttendanceStatus.UNEXCUSED_ABSENCE,
-            isFlagged: false,
-            note: 'Hủy điểm danh do vi phạm IP/GPS',
-          },
-        });
+      if (!session || updatedViolations.count === 0) {
+        throw new AppError('Không tìm thấy bản ghi vi phạm.', 404, 'VIOLATION_NOT_FOUND');
       }
+
+      const change = getAttendanceChanges(session.attendanceChanges).records[violation.studentId];
+      await tx.attendanceRecord.updateMany({
+        where: {
+          sessionId: violation.sessionId,
+          studentId: violation.studentId,
+          markedAt: change ? new Date(change.submittedAt) : undefined,
+        },
+        data: action === 'APPROVED'
+          ? { isFlagged: false, note: APPROVED_NOTE }
+          : { status: AttendanceStatus.UNEXCUSED_ABSENCE, isFlagged: false, note: REJECTED_NOTE },
+      });
+      return !session.isActive;
     });
 
-    if (action === 'REJECTED') {
+    if (isFinalized && action === 'REJECTED') {
       await warningService.evaluateClassAttendance(
         violation.checkinSession.session.classSectionId,
         violation.checkinSession.session.sessionNumber
