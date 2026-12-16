@@ -11,6 +11,8 @@ import {
 import { AppError } from '../middleware/errorHandler';
 import { WarningService } from './warning.service';
 
+import { ATTENDANCE_TRANSACTION, QR_ABSENCE_NOTE } from './attendance-rules';
+
 const warningService = new WarningService();
 
 const CHECKIN_NOTE = 'Điểm danh QR/OTP hợp lệ';
@@ -349,7 +351,7 @@ export class CheckinService {
     teacherId: string,
     role: string
   ) {
-    const completedSession = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       await lockCheckinSession(tx, checkinSessionId);
       const cs = await tx.checkinSession.findUnique({
         where: { id: checkinSessionId },
@@ -395,7 +397,7 @@ export class CheckinService {
             sessionId: cs.sessionId,
             studentId,
             status: AttendanceStatus.UNEXCUSED_ABSENCE,
-            note: 'Không điểm danh trong phiên QR/OTP',
+            note: QR_ABSENCE_NOTE,
           })),
           skipDuplicates: true,
         });
@@ -404,15 +406,10 @@ export class CheckinService {
         where: { id: cs.sessionId },
         data: { status: SessionStatus.COMPLETED },
       });
-      return cs.session;
-    }, { timeout: 20000 });
-
-    if (completedSession) {
       await warningService.evaluateClassAttendance(
-        completedSession.classSectionId,
-        completedSession.sessionNumber
+        cs.session.classSectionId, cs.session.sessionNumber, tx
       );
-    }
+    }, ATTENDANCE_TRANSACTION);
 
     return { closed: true };
   }
@@ -734,7 +731,7 @@ export class CheckinService {
       throw new AppError('Không tìm thấy bản ghi vi phạm.', 404, 'VIOLATION_NOT_FOUND');
     }
 
-    const isFinalized = await prisma.$transaction(async (tx) => {
+    await prisma.$transaction(async (tx) => {
       const session = await lockCheckinSession(tx, violation.checkinSessionId);
       // Xử lý tất cả các vi phạm của cùng SV trong phiên này
       const updatedViolations = await tx.checkinViolation.updateMany({
@@ -762,15 +759,13 @@ export class CheckinService {
           ? { isFlagged: false, note: APPROVED_NOTE }
           : { status: AttendanceStatus.UNEXCUSED_ABSENCE, isFlagged: false, note: REJECTED_NOTE },
       });
-      return !session.isActive;
-    });
-
-    if (isFinalized && action === 'REJECTED') {
-      await warningService.evaluateClassAttendance(
-        violation.checkinSession.session.classSectionId,
-        violation.checkinSession.session.sessionNumber
-      );
-    }
+      if (!session.isActive && action === 'REJECTED') {
+        await warningService.evaluateClassAttendance(
+          violation.checkinSession.session.classSectionId,
+          violation.checkinSession.session.sessionNumber, tx, [violation.studentId]
+        );
+      }
+    }, ATTENDANCE_TRANSACTION);
 
     return { resolved: true, action };
   }

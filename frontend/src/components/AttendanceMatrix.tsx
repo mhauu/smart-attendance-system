@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import api from '../api/client';
+import { attendanceNote } from '../attendance';
+import { InlineSpinner } from './LoadingSpinner';
 import { AttendanceStatus } from '../types';
 import {
   Search,
@@ -72,6 +74,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
   const [editStatus, setEditStatus] = useState<AttendanceStatus>('PRESENT');
   const [editNote, setEditNote] = useState('');
   const [savingCell, setSavingCell] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [feedback, setFeedback] = useState<string>('');
   const cellRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -216,18 +219,27 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
     setSavingCell(true);
     setFeedback('');
     try {
-      await api.post(`/attendance/session/${selectedCell.session.id}/single`, {
+      const note = attendanceNote(editStatus, editNote);
+      const res = await api.post(`/attendance/session/${selectedCell.session.id}/single`, {
         studentId: selectedCell.student.id,
         status: editStatus,
-        note: editNote,
+        note,
       });
-      await loadMatrixData();
+      setFailed(false);
+      setEditNote(note);
+      const { id } = selectedCell.student;
+      const updated = { status: editStatus, note, markedAt: res.data.data.markedAt };
+      setMatrixMap(prev => ({
+        ...prev,
+        [id]: { ...prev[id], [selectedCell.weekNumber]: updated },
+      }));
       setFeedback('Đã cập nhật trạng thái điểm danh thành công!');
       onRecordUpdated?.();
       setSelectedCell((prev) =>
-        prev ? { ...prev, status: editStatus, note: editNote } : null
+        prev ? { ...prev, ...updated } : null
       );
     } catch (err: any) {
+      setFailed(true);
       setFeedback(err.response?.data?.message || 'Lỗi khi cập nhật bản ghi.');
     } finally {
       setSavingCell(false);
@@ -431,6 +443,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
               </div>
               <button
                 type="button"
+                disabled={savingCell}
                 onClick={() => setSelectedCell(null)}
                 className="p-1 text-slate-400 hover:text-slate-600 rounded-lg"
               >
@@ -470,6 +483,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                         <button
                           key={st}
                           type="button"
+                          disabled={savingCell}
                           onClick={() => setEditStatus(st)}
                           className={`py-2 px-3 rounded-lg text-xs font-bold border transition-all ${
                             editStatus === st
@@ -490,7 +504,8 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                   </label>
                   <input
                     type="text"
-                    value={editNote}
+                    disabled={savingCell}
+                    value={attendanceNote(editStatus, editNote)}
                     onChange={(e) => setEditNote(e.target.value)}
                     placeholder="Nhập lý do vắng/trễ..."
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#374785]/20"
@@ -498,8 +513,8 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                 </div>
 
                 {feedback && (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-[#15803D] font-semibold flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <div className={`p-2.5 border rounded-lg text-xs font-semibold flex items-center gap-2 ${failed ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-[#15803D] border-emerald-200'}`}>
+                    {failed ? <AlertTriangle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
                     <span>{feedback}</span>
                   </div>
                 )}
@@ -507,6 +522,7 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
+                    disabled={savingCell}
                     onClick={() => setSelectedCell(null)}
                     className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg"
                   >
@@ -515,10 +531,11 @@ export const AttendanceMatrix: React.FC<AttendanceMatrixProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveSingleRecord}
-                    disabled={savingCell}
+                    disabled={savingCell || (selectedCell.status === editStatus && selectedCell.note === editNote)}
+                    aria-busy={savingCell}
                     className="px-4 py-2 bg-[#374785] hover:bg-[#24305E] disabled:opacity-50 text-white text-xs font-bold rounded-lg flex items-center gap-1.5"
                   >
-                    <Save className="w-3.5 h-3.5" />
+                    {savingCell ? <InlineSpinner /> : <Save className="w-3.5 h-3.5" />}
                     <span>{savingCell ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
                   </button>
                 </div>

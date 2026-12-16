@@ -5,6 +5,7 @@ export class ReportService {
   // Xuất danh sách sinh viên bị CẤM THI (hoặc có nguy cơ cao)
   async exportProhibitedStudentsExcel(classSectionId?: string) {
     const where: any = {
+      isResolved: false,
       warningLevel: { in: ['RED', 'ORANGE', 'DROP_RISK'] },
     };
     if (classSectionId) where.classSectionId = classSectionId;
@@ -126,6 +127,7 @@ export class ReportService {
   // Xuất file CSV có UTF-8 BOM
   async exportProhibitedStudentsCsv(classSectionId?: string) {
     const where: any = {
+      isResolved: false,
       warningLevel: { in: ['RED', 'ORANGE', 'DROP_RISK'] },
     };
     if (classSectionId) where.classSectionId = classSectionId;

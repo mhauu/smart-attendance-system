@@ -1,134 +1,107 @@
 import { prisma } from '../lib/prisma';
-import { WarningLevel, EnrollmentStatus } from '@prisma/client';
+import { WarningLevel, EnrollmentStatus, Prisma } from '@prisma/client';
+import { assessAttendance, examStatusChange } from './attendance-rules';
+
+const AUTO_RESOLVED = '[Tự gỡ sau khi cập nhật điểm danh] ';
 
 export class WarningService {
-  /**
-   * Thuật toán cốt lõi: Đánh giá và phát hiện cảnh báo học vụ
-   * "Cảnh báo khi SV: nghỉ n lần tại thời điểm k của quá trình các tuần học"
-   */
-  async evaluateClassAttendance(classSectionId: string, currentWeek: number) {
-    // 1. Lấy cấu hình quy tắc cảnh báo
-    const config = await prisma.warningRuleConfig.findFirst() || {
-      maxAbsentPercent: 20.0,
-      consecutiveAbsentMax: 3,
-      midtermCheckpointWeek: 7,
-      midtermMaxAbsent: 2,
+  async evaluateClassAttendance(
+    classSectionId: string, fromWeek: number, tx: Prisma.TransactionClient, studentIds?: string[]
+  ) {
+    if (studentIds?.length === 0) return;
+    // Tuần khác nhau có thể được sửa đồng thời. Khóa theo cùng thứ tự trước khi đọc lịch sử.
+    const enrollments = await tx.$queryRaw<{
+      id: string; studentId: string; status: EnrollmentStatus; notes: string | null;
+    }[]>`
+      SELECT id, student_id AS "studentId", status, notes FROM enrollments
+      WHERE class_section_id = ${classSectionId}
+        ${studentIds ? Prisma.sql`AND student_id IN (${Prisma.join(studentIds)})` : Prisma.empty}
+      ORDER BY student_id FOR UPDATE
+    `;
+    const config = await tx.warningRuleConfig.findFirst() ?? {
+      consecutiveAbsentMax: 3, midtermCheckpointWeek: 7, midtermMaxAbsent: 2,
     };
-
-    // 2. Lấy thông tin lớp và môn học
-    const classSection = await prisma.classSection.findUnique({
+    const students = studentIds ? { studentId: { in: studentIds } } : {};
+    const section = await tx.classSection.findUniqueOrThrow({
       where: { id: classSectionId },
-      include: {
-        course: true,
-        enrollments: {
-          include: { student: true },
-        },
+      select: {
+        course: { select: { totalSessions: true, maxAbsentAllowed: true, maxExcusedAllowed: true } },
         sessions: {
-          where: {
-            sessionNumber: { lte: currentWeek },
-            status: { not: 'CANCELLED' },
-          },
-          include: {
-            records: true,
-          },
+          where: { status: { not: 'CANCELLED' } },
           orderBy: [{ sessionNumber: 'asc' }, { isMakeup: 'asc' }],
+          select: {
+            sessionNumber: true, status: true,
+            records: { where: students, select: { studentId: true, status: true } },
+          },
+        },
+        earlyWarnings: {
+          where: { ...students, weekNumber: { gte: fromWeek } },
+          select: { id: true, studentId: true, weekNumber: true, warningLevel: true,
+            absentCount: true, totalSessions: true, reason: true, isResolved: true },
         },
       },
     });
+    const lessons = section.sessions.map(s => ({
+      week: s.sessionNumber, completed: s.status === 'COMPLETED',
+      records: new Map(s.records.map(r => [r.studentId, r.status])),
+    }));
+    const existing = new Map<string, Map<number, typeof section.earlyWarnings[number]>>();
+    for (const warning of section.earlyWarnings) {
+      if (!existing.has(warning.studentId)) existing.set(warning.studentId, new Map());
+      existing.get(warning.studentId)!.set(warning.weekNumber, warning);
+    }
 
-    if (!classSection) return;
-
-    const totalSessions = classSection.course.totalSessions; // 15
-    const maxAbsentLimit = classSection.course.maxAbsentAllowed; // 3
-    const maxExcusedAllowed = classSection.course.maxExcusedAllowed ?? 2; // 2 buổi nghỉ có phép không tính cấm thi
-
-    // 3. Quét từng sinh viên trong lớp tính đến tuần k
-    for (const enr of classSection.enrollments) {
-      const studentId = enr.studentId;
-      let unexcusedCount = 0;
-      let excusedCount = 0;
-      let consecutiveAbsences = 0;
-      let maxConsecutive = 0;
-
-      // Duyệt lịch sử từng tuần học (1 .. k)
-      for (const session of classSection.sessions) {
-        const record = session.records.find((r) => r.studentId === studentId);
-        if (record && record.status === 'UNEXCUSED_ABSENCE') {
-          unexcusedCount++;
-          consecutiveAbsences++;
-          if (consecutiveAbsences > maxConsecutive) {
-            maxConsecutive = consecutiveAbsences;
-          }
-        } else if (record && record.status === 'EXCUSED_ABSENCE') {
-          excusedCount++;
-          consecutiveAbsences = 0;
-        } else {
-          consecutiveAbsences = 0;
-        }
+    const resolved: string[] = [];
+    const warnings: { student: string; week: number; level: WarningLevel; count: number; reason: string }[] = [];
+    const changes: { id: string; status: EnrollmentStatus; notes: string | null }[] = [];
+    for (const enrollment of enrollments) {
+      const { studentId } = enrollment;
+      const result = assessAttendance(studentId, lessons, section.course, config, fromWeek);
+      const previous = existing.get(studentId);
+      let hadRed = false;
+      for (const old of previous?.values() ?? []) {
+        if (old.warningLevel === 'RED' && !old.reason.startsWith(AUTO_RESOLVED)) hadRed = true;
+        if (!result.warnings.has(old.weekNumber) && !old.isResolved) resolved.push(old.id);
       }
+      for (const [week, warning] of result.warnings) {
+        const old = previous?.get(week);
+        // Giữ quyết định đã xử lý của giảng viên nếu mức và số buổi không đổi.
+        if (old && old.warningLevel === warning.level && old.absentCount === warning.count &&
+          !old.reason.startsWith(AUTO_RESOLVED) &&
+          (old.isResolved || (old.reason === warning.reason && old.totalSessions === section.course.totalSessions))) continue;
+        warnings.push({ student: studentId, week, ...warning });
+      }
+      const change = examStatusChange(enrollment, result.count, section.course.maxAbsentAllowed, hadRed);
+      if (change) changes.push({ id: enrollment.id, ...change });
+    }
 
-      // Nghỉ có phép tối đa maxExcusedAllowed (2 buổi) không tính vào cấm thi; phần vượt quá mới tính
-      const excessExcused = Math.max(0, excusedCount - maxExcusedAllowed);
-      const effectiveAbsentCount = unexcusedCount + excessExcused;
-
-      // 4. Kích hoạt mức cảnh báo thông minh:
-      let level: WarningLevel | null = null;
-      let reason = '';
-
-      // Kịch bản 1: ĐÃ VƯỢT NGƯỠNG CHO PHÉP (n >= maxAbsentLimit = 3) -> RED (CẤM THI)
-      if (effectiveAbsentCount >= maxAbsentLimit) {
-        level = WarningLevel.RED;
-        reason = `BỊ CẤM THI: Sinh viên đã vắng ${effectiveAbsentCount} buổi tính cấm thi (${unexcusedCount} không phép${excessExcused > 0 ? `, ${excessExcused} có phép vượt hạn mức` : ''}) tại tuần ${currentWeek}. Chuyển trạng thái cấm thi học phần.`;
-        // Tự động cập nhật trạng thái Enrollment
-        await prisma.enrollment.updateMany({
-          where: { classSectionId, studentId },
-          data: { status: EnrollmentStatus.PROHIBITED_EXAM, notes: `Cấm thi do vắng ${effectiveAbsentCount} buổi` },
-        });
-      }
-      // Kịch bản 2: NGUY CƠ BỎ HỌC (Nghỉ liên tiếp >= 3 buổi) -> DROP_RISK
-      else if (maxConsecutive >= config.consecutiveAbsentMax) {
-        level = WarningLevel.DROP_RISK;
-        reason = `BÁO ĐỘNG NGUY CƠ BỎ HỌC: Sinh viên nghỉ học liên tiếp ${maxConsecutive} tuần tính đến tuần ${currentWeek}. Cần liên hệ hỗ trợ khẩn cấp.`;
-      }
-      // Kịch bản 3: CẢNH BÁO SỚM NGUY CƠ CAO (Vắng n >= 2 trước hoặc tại mốc giữa kỳ k <= 7) -> ORANGE
-      else if (effectiveAbsentCount >= config.midtermMaxAbsent && currentWeek <= config.midtermCheckpointWeek) {
-        level = WarningLevel.ORANGE;
-        reason = `CẢNH BÁO SỚM TUẦN ${currentWeek}: Sinh viên đã vắng ${effectiveAbsentCount} buổi (chỉ còn 1 buổi nữa là chạm ngưỡng cấm thi). Cần chấn chỉnh ngay.`;
-      }
-      // Kịch bản 4: NHẮC NHỞ NHẸ (Vắng 1 buổi) -> YELLOW
-      else if (effectiveAbsentCount === 1) {
-        level = WarningLevel.YELLOW;
-        reason = `NHẮC NHỞ: Sinh viên đã có 1 buổi vắng không phép tại tuần ${currentWeek}.`;
-      }
-
-      // 5. Lưu hoặc cập nhật cảnh báo vào database
-      if (level) {
-        await prisma.earlyWarning.upsert({
-          where: {
-            studentId_classSectionId_weekNumber: {
-              studentId,
-              classSectionId,
-              weekNumber: currentWeek,
-            },
-          },
-          update: {
-            absentCount: effectiveAbsentCount,
-            totalSessions,
-            warningLevel: level,
-            reason,
-            isResolved: false,
-          },
-          create: {
-            studentId,
-            classSectionId,
-            weekNumber: currentWeek,
-            absentCount: effectiveAbsentCount,
-            totalSessions,
-            warningLevel: level,
-            reason,
-          },
-        });
-      }
+    if (resolved.length) {
+      await tx.$executeRaw`
+        UPDATE early_warnings SET is_resolved = true, updated_at = CURRENT_TIMESTAMP,
+          reason = ${AUTO_RESOLVED} || reason
+        WHERE id IN (${Prisma.join(resolved)}) AND NOT is_resolved
+      `;
+    }
+    if (warnings.length) {
+      await tx.$executeRaw`
+        INSERT INTO early_warnings (id, student_id, class_section_id, week_number, absent_count,
+          total_sessions, warning_level, reason, updated_at)
+        SELECT gen_random_uuid()::text, student, ${classSectionId}, week, count,
+          ${section.course.totalSessions}, level::"WarningLevel", reason, CURRENT_TIMESTAMP
+        FROM jsonb_to_recordset(${JSON.stringify(warnings)}::jsonb)
+          AS w(student text, week int, count int, level text, reason text)
+        ON CONFLICT (student_id, class_section_id, week_number) DO UPDATE SET
+          absent_count = EXCLUDED.absent_count, total_sessions = EXCLUDED.total_sessions,
+          warning_level = EXCLUDED.warning_level, reason = EXCLUDED.reason,
+          is_resolved = false, updated_at = CURRENT_TIMESTAMP
+      `;
+    }
+    if (changes.length) {
+      await tx.$executeRaw`
+        UPDATE enrollments AS e SET status = c.status::"EnrollmentStatus", notes = c.notes
+        FROM jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS c(id text, status text, notes text)
+        WHERE e.id = c.id
+      `;
     }
   }
 

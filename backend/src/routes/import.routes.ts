@@ -10,11 +10,9 @@ const controller = new ImportController();
 router.use(authenticate, authorize('ADMIN'));
 
 router.get('/template', (req, res, next) => controller.downloadTemplate(req, res, next));
-router.post('/preview', uploadExcelFile.single('file'), (req, res, next) =>
-  controller.preview(req, res, next)
-);
-router.post('/execute', uploadExcelFile.single('file'), (req, res, next) =>
-  controller.execute(req, res, next)
-);
+router.post('/preview', uploadExcelFile.single('file'), controller.preview);
+router.post('/execute', controller.execute);
+router.get('/current', controller.current);
+router.post('/:id/cancel', controller.cancel);
 
 export default router;

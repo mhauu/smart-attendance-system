@@ -3,6 +3,8 @@ import { AttendanceStatus, LeaveRequestStatus } from '@prisma/client';
 import { AppError } from '../middleware/errorHandler';
 import { WarningService } from './warning.service';
 
+import { ATTENDANCE_TRANSACTION } from './attendance-rules';
+
 const warningService = new WarningService();
 
 export class LeaveService {
@@ -320,18 +322,13 @@ export class LeaveService {
             note: `[Nghỉ có phép] ${leaveRequest.reason}`,
           },
         });
+        await warningService.evaluateClassAttendance(
+          leaveRequest.classSectionId, leaveRequest.session.sessionNumber, tx, [leaveRequest.studentId]
+        );
       }
 
       return reqRecord;
-    });
-
-    // Chạy lại thuật toán cảnh báo sớm sau khi cập nhật điểm danh
-    if (input.status === 'APPROVED') {
-      await warningService.evaluateClassAttendance(
-        leaveRequest.classSectionId,
-        leaveRequest.session.sessionNumber
-      );
-    }
+    }, ATTENDANCE_TRANSACTION);
 
     return updated;
   }

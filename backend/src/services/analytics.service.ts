@@ -27,7 +27,7 @@ export class AnalyticsService {
       prisma.attendanceRecord.count({ where: { status: AttendanceStatus.UNEXCUSED_ABSENCE } }),
       prisma.attendanceRecord.count({ where: { status: AttendanceStatus.EXCUSED_ABSENCE } }),
       prisma.earlyWarning.count({ where: { warningLevel: 'ORANGE', isResolved: false } }),
-      prisma.earlyWarning.count({ where: { warningLevel: 'RED', isResolved: false } }),
+      prisma.enrollment.count({ where: { status: 'PROHIBITED_EXAM' } }),
     ]);
 
     const attendanceRate = totalRecords > 0
@@ -66,10 +66,7 @@ export class AnalyticsService {
               where: { status: 'COMPLETED' },
               include: { records: true },
             },
-            earlyWarnings: {
-              where: { warningLevel: 'RED' },
-            },
-            enrollments: true,
+            enrollments: { select: { status: true } },
           },
         },
       },
@@ -85,7 +82,7 @@ export class AnalyticsService {
 
       for (const section of course.classSections) {
         totalEnrollments += section.enrollments.length;
-        totalProhibited += section.earlyWarnings.length;
+        totalProhibited += section.enrollments.filter(e => e.status === 'PROHIBITED_EXAM').length;
 
         for (const session of section.sessions) {
           for (const rec of session.records) {
@@ -149,7 +146,7 @@ export class AnalyticsService {
           orderBy: { sessionNumber: 'asc' },
         },
         enrollments: true,
-        earlyWarnings: true,
+        earlyWarnings: { where: { isResolved: false } },
       },
     });
 
@@ -178,7 +175,7 @@ export class AnalyticsService {
 
       const absentRate = totalRecords > 0 ? Number(((absentCount / totalRecords) * 100).toFixed(1)) : 0;
       const attendanceRate = totalRecords > 0 ? Number((((presentCount + lateCount) / totalRecords) * 100).toFixed(1)) : 100;
-      const prohibitedCount = section.earlyWarnings.filter((w) => w.warningLevel === 'RED').length;
+      const prohibitedCount = section.enrollments.filter(e => e.status === 'PROHIBITED_EXAM').length;
       const atRiskCount = section.earlyWarnings.filter((w) => w.warningLevel === 'ORANGE').length;
 
       // Phát hiện xu hướng bỏ học sau giữa kỳ (Midterm drop-off)
