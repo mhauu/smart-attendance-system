@@ -95,6 +95,9 @@ Tất cả route (trừ `/api/auth/login`) yêu cầu header `Authorization: Bea
 
 ### 4.1 Authentication (`/api/auth`)
 - `POST /api/auth/login` — Đăng nhập (`{ email, password }`), trả về `{ user, accessToken, refreshToken }`.
+- Với sinh viên, phản hồi đăng nhập có thêm `idleTimeoutMs`. Đặt `STUDENT_IDLE_MINUTES` trong `backend/.env` (số nguyên từ 1 đến 1440, mặc định 3) rồi khởi động lại backend để thay đổi. Các vai trò khác dùng `JWT_ACCESS_EXPIRES_IN` và `JWT_REFRESH_EXPIRES_IN` như trước.
+- `POST /api/auth/refresh` nhận `{ refreshToken, idleForMs }`. Trình duyệt chỉ gia hạn khi sinh viên có thao tác mới, gộp các thao tác liên tiếp và gửi thời gian đã trôi qua từ lần cuối. Server cấp lại cả hai mã cho phần thời gian còn lại. Các yêu cầu xem thông báo định kỳ không gia hạn phiên.
+- Khi triển khai, cập nhật backend trước frontend. Phiên sinh viên lưu từ bản cũ thiếu thông tin thời gian sẽ yêu cầu đăng nhập lại một lần. Để kiểm thử nhanh, dùng `STUDENT_IDLE_MINUTES=1` trên máy thử, đăng nhập sinh viên, để yên một phút rồi kiểm tra lại với tài khoản giảng viên.
 - `POST /api/auth/logout` — Đăng xuất.
 - `GET /api/auth/me` — Lấy thông tin người dùng hiện tại kèm `teacherProfile` / `studentProfile`.
 

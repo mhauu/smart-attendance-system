@@ -168,6 +168,7 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const { login, isLoading } = useAuthStore();
+  const idleMinutes = localStorage.getItem('idleLogout');
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -280,6 +281,12 @@ export const LoginPage: React.FC = () => {
                 Tiếp tục để truy cập Cổng Đào tạo &amp; Điểm danh
               </p>
             </div>
+
+            {!error && idleMinutes && (
+              <p role="status" className="mb-5 px-4 py-3 rounded-2xl bg-amber-500/10 border border-amber-300/30 text-amber-100 text-xs leading-relaxed">
+                Bạn đã được đăng xuất sau {idleMinutes} phút không hoạt động. Vui lòng đăng nhập lại.
+              </p>
+            )}
 
             {error && (
               <div className="mb-5 px-4 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/30 text-rose-200 text-xs flex items-start gap-2 leading-relaxed">

@@ -20,6 +20,12 @@ Tại màn hình đăng nhập, bạn có thể nhập email/mật khẩu hoặc
 
 > Thanh điều hướng bên trái (Sidebar) và giao diện trang chủ sẽ tự động thay đổi phù hợp với vai trò của tài khoản đang đăng nhập.
 
+**Tự đăng xuất dành cho sinh viên**
+
+Sau 3 phút không thao tác (mặc định), hệ thống đưa bạn về màn hình đăng nhập. Gõ phím, dùng chuột, cuộn hoặc chạm trên một tab của cùng phiên sẽ tính lại thời gian cho các tab còn lại. Tải lại trang, chuyển tab và các lần tải thông báo tự động không kéo dài phiên. Nếu máy ngủ quá hạn, bạn cần đăng nhập lại khi quay về trang. Hãy lưu nội dung đang nhập trước khi rời máy.
+
+Quản trị viên và giảng viên tiếp tục dùng thời hạn đăng nhập hiện có.
+
 ---
 
 ## 2. Hướng dẫn cho Giảng viên & Phòng Đào tạo

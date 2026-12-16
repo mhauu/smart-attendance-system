@@ -31,7 +31,7 @@ export class AuthController {
   async refreshToken(req: Request, res: Response, next: NextFunction) {
     try {
       const parsed = refreshTokenSchema.parse(req.body);
-      const result = await authService.refresh(parsed.refreshToken);
+      const result = await authService.refresh(parsed.refreshToken, parsed.idleForMs);
       return sendSuccess(res, result, 'Token refreshed');
     } catch (err) {
       next(err);

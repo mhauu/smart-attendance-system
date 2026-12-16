@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearSession, expireIfIdle, isIdle } from '../stores/studentSession';
 
 const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
 const baseURL = rawApiUrl
@@ -16,6 +17,8 @@ const api = axios.create({
 
 api.interceptors.request.use(
   (config) => {
+    if (config.url === '/auth/login') return config;
+    if (expireIfIdle()) throw new axios.CanceledError('Phiên sinh viên đã hết hạn.');
     const token = localStorage.getItem('token');
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -28,11 +31,12 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+    const token = localStorage.getItem('token');
+    if (error.response?.status === 401 && token &&
+        error.config?.headers?.Authorization === `Bearer ${token}`) {
+      clearSession(isIdle());
       if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+        window.location.replace('/login');
       }
     }
     return Promise.reject(error);

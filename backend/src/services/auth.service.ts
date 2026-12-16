@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma';
 import {
   generateAccessToken,
   generateRefreshToken,
+  STUDENT_IDLE_MS,
   verifyRefreshToken,
 } from '../utils/jwt.utils';
 import { AppError } from '../middleware/errorHandler';
@@ -40,9 +41,6 @@ export class AuthService {
       studentId: user.studentProfile?.id,
     };
 
-    const accessToken = generateAccessToken(payload);
-    const refreshToken = generateRefreshToken(payload);
-
     // Ghi nhật ký kiểm toán đăng nhập
     try {
       await prisma.auditLog.create({
@@ -62,8 +60,9 @@ export class AuthService {
     const displayName = user.teacherProfile?.fullName || user.studentProfile?.fullName || user.fullName;
 
     return {
-      accessToken,
-      refreshToken,
+      accessToken: generateAccessToken(payload),
+      refreshToken: generateRefreshToken(payload),
+      ...(user.role === 'STUDENT' && { idleTimeoutMs: STUDENT_IDLE_MS }),
       user: {
         id: user.id,
         email: user.email,
@@ -94,8 +93,13 @@ export class AuthService {
     }
   }
 
-  async refresh(token: string) {
-    const payload = verifyRefreshToken(token);
+  async refresh(token: string, idleForMs = 0) {
+    let payload;
+    try {
+      payload = verifyRefreshToken(token);
+    } catch {
+      throw new AppError('Phiên đăng nhập đã hết hạn.', 401, 'SESSION_EXPIRED');
+    }
     const user = await prisma.user.findUnique({
       where: { id: payload.id },
       include: {
@@ -115,6 +119,19 @@ export class AuthService {
       teacherId: user.teacherProfile?.id,
       studentId: user.studentProfile?.id,
     };
+    if (user.role !== payload.role) {
+      throw new AppError('Vai trò đã thay đổi. Vui lòng đăng nhập lại.', 401, 'ROLE_CHANGED');
+    }
+    if (user.role === 'STUDENT') {
+      if (idleForMs >= STUDENT_IDLE_MS) {
+        throw new AppError('Phiên sinh viên đã hết hạn.', 401, 'SESSION_EXPIRED');
+      }
+      return {
+        accessToken: generateAccessToken(newPayload, idleForMs),
+        refreshToken: generateRefreshToken(newPayload, idleForMs),
+        idleTimeoutMs: STUDENT_IDLE_MS,
+      };
+    }
     const accessToken = generateAccessToken(newPayload);
     return { accessToken };
   }
