@@ -1,6 +1,8 @@
 import React, { useEffect, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuthStore } from './stores/authStore';
+import { readStudentSession, watchStudentActivity } from './stores/studentSession';
+import api from './api/client';
 import { Layout } from './components/Layout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { LoadingSpinner } from './components/LoadingSpinner';
@@ -41,11 +43,41 @@ const ImportDataPage = React.lazy(() =>
 );
 
 export const App: React.FC = () => {
-  const { loadUser } = useAuthStore();
+  const { loadUser, user } = useAuthStore();
+  const startedAt = user?.role === 'STUDENT' ? readStudentSession()?.startedAt : undefined;
 
   useEffect(() => {
     loadUser();
   }, []);
+
+  useEffect(() => {
+    const syncLogin = () => {
+      const token = localStorage.getItem('token');
+      if (token && startedAt && startedAt === readStudentSession()?.startedAt) {
+        useAuthStore.setState({ token });
+      } else if (token !== useAuthStore.getState().token) {
+        // Phiên khác vừa đăng nhập hoặc đăng xuất ở tab khác.
+        window.location.reload();
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === 'token' || event.key === null) syncLogin();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('pageshow', syncLogin);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('pageshow', syncLogin);
+    };
+  }, [startedAt]);
+
+  useEffect(() => {
+    if (user?.role !== 'STUDENT') return;
+    return watchStudentActivity(async (refreshToken, idleForMs) => {
+      const res = await api.post('/auth/refresh', { refreshToken, idleForMs }, { timeout: 10_000 });
+      return res.data.data;
+    }, token => useAuthStore.setState({ token }));
+  }, [user?.id, user?.role, startedAt]);
 
   return (
     <BrowserRouter>

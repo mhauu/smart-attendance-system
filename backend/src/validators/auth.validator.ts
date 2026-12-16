@@ -22,6 +22,7 @@ export const changePasswordSchema = z
   });
 
 export const refreshTokenSchema = z.object({
+  idleForMs: z.number().int().nonnegative().optional(),
   refreshToken: z.string().min(1, 'Refresh token is required'),
 });
 
