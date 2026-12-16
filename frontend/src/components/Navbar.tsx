@@ -50,7 +50,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenMobileSidebar }) => {
 
     fetchHeaderData();
     const interval = setInterval(fetchHeaderData, 45000);
-    return () => clearInterval(interval);
+    window.addEventListener('warnings-changed', fetchHeaderData);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('warnings-changed', fetchHeaderData);
+    };
   }, []);
 
   useEffect(() => {

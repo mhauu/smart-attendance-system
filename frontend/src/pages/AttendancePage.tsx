@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api from '../api/client';
-import { LoadingSpinner } from '../components/LoadingSpinner';
+import type { AttendanceStatus } from '../types';
+import { attendanceNote, changedRecords, notifyWarningsChanged, type AttendanceRow } from '../attendance';
+import { InlineSpinner, LoadingSpinner } from '../components/LoadingSpinner';
 import {
   CheckCircle2,
   AlertCircle,
@@ -24,7 +26,10 @@ export const AttendancePage: React.FC = () => {
   const [selectedClass, setSelectedClass] = useState<any>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [sessionData, setSessionData] = useState<any>(null);
-  const [attendanceList, setAttendanceList] = useState<any[]>([]);
+  const [attendanceList, setAttendanceList] = useState<AttendanceRow[]>([]);
+  const [saved, setSaved] = useState(new Map<string, AttendanceRow>());
+  const [revision, setRevision] = useState(0);
+  const pending = useMemo(() => changedRecords(attendanceList, saved), [attendanceList, saved]);
   const [searchStudent, setSearchStudent] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
@@ -55,80 +60,92 @@ export const AttendancePage: React.FC = () => {
     fetchClasses();
   }, [searchParams]);
 
-  const fetchClassDetail = async (classId: string) => {
+  const fetchClassDetail = async (classId: string, signal?: AbortSignal) => {
     try {
-      const res = await api.get(`/academic/classes/${classId}`);
+      const res = await api.get(`/academic/classes/${classId}`, { signal });
+      if (signal?.aborted) return;
       const cls = res.data.data;
       setSelectedClass(cls);
 
       const sessions = cls.sessions || [];
+      if (!sessions.length) setSelectedSessionId('');
       if (sessions.length > 0 && !sessions.some((s: any) => s.id === selectedSessionId)) {
         const defaultSession = sessions.find((s: any) => s.sessionNumber === 10) || sessions[0];
         setSelectedSessionId(defaultSession.id);
       }
     } catch (err) {
-      console.error('Lỗi tải chi tiết lớp:', err);
+      if (!signal?.aborted) console.error('Lỗi tải chi tiết lớp:', err);
     }
   };
 
   // 2. Khi chọn lớp, tải chi tiết các buổi học
   useEffect(() => {
     if (!selectedClassId) return;
-    fetchClassDetail(selectedClassId);
+    const controller = new AbortController();
+    fetchClassDetail(selectedClassId, controller.signal);
+    return () => controller.abort();
   }, [selectedClassId]);
 
-  // 3. Khi chọn buổi học, tải bảng điểm danh
+  const loadAttendance = async (sessionId: string, signal?: AbortSignal) => {
+    const res = await api.get(`/attendance/session/${sessionId}`, { signal });
+    if (signal?.aborted) return;
+    const students: AttendanceRow[] = res.data.data.students || [];
+    setSessionData(res.data.data.session);
+    setAttendanceList(students);
+    // Có mặt mặc định chưa được ghi vào DB vẫn cần lưu trong lần đầu.
+    setSaved(new Map(students.filter(row => row.markedAt).map(row => [row.student.id, row])));
+  };
+
   useEffect(() => {
+    setSessionData(null);
+    setAttendanceList([]);
+    setSuccessMessage('');
+    setErrorMessage('');
     if (!selectedSessionId) return;
+    const controller = new AbortController();
+    loadAttendance(selectedSessionId, controller.signal).catch(() => {
+      if (!controller.signal.aborted) setErrorMessage('Không tải được danh sách điểm danh. Vui lòng thử lại.');
+    });
+    return () => controller.abort();
+  }, [selectedSessionId, revision]);
 
-    const fetchSessionAttendance = async () => {
-      try {
-        const res = await api.get(`/attendance/session/${selectedSessionId}`);
-        setSessionData(res.data.data.session);
-        setAttendanceList(res.data.data.students || []);
-        setSuccessMessage('');
-        setErrorMessage('');
-      } catch (err) {
-        console.error('Lỗi tải dữ liệu điểm danh buổi học:', err);
-      }
-    };
-    fetchSessionAttendance();
-  }, [selectedSessionId]);
-
-  const handleStatusChange = (studentId: string, status: string) => {
+  const handleStatusChange = (studentId: string, status: AttendanceStatus) => {
+    setSuccessMessage('');
     setAttendanceList((prev) =>
       prev.map((item) => (item.student.id === studentId ? { ...item, status } : item))
     );
   };
 
   const handleNoteChange = (studentId: string, note: string) => {
+    setSuccessMessage('');
     setAttendanceList((prev) =>
       prev.map((item) => (item.student.id === studentId ? { ...item, note } : item))
     );
   };
 
   const handleMarkAllPresent = () => {
+    setSuccessMessage('');
     setAttendanceList((prev) => prev.map((item) => ({ ...item, status: 'PRESENT' })));
   };
 
   const handleSaveAttendance = async () => {
-    if (!selectedSessionId) return;
+    if (saving || !pending.length || sessionData?.id !== selectedSessionId) return;
     setSaving(true);
     setSuccessMessage('');
     setErrorMessage('');
     try {
-      const payload = {
-        records: attendanceList.map((item) => ({
-          studentId: item.student.id,
-          status: item.status,
-          note: item.note,
-        })),
-      };
-      const res = await api.post(`/attendance/session/${selectedSessionId}/batch`, payload);
-      setSuccessMessage(res.data.message || 'Đã lưu điểm danh thành công!');
-      if (selectedClassId) {
-        fetchClassDetail(selectedClassId);
-      }
+      const res = await api.post(`/attendance/session/${selectedSessionId}/batch`, { records: pending });
+      setSuccessMessage(res.data.data?.message || 'Đã lưu điểm danh thành công!');
+      const normalized = attendanceList.map(row => ({ ...row, note: attendanceNote(row.status, row.note) }));
+      setAttendanceList(normalized);
+      setSaved(new Map(normalized.map(row => [row.student.id, row])));
+      notifyWarningsChanged();
+      await Promise.all([
+        fetchClassDetail(selectedClassId),
+        loadAttendance(selectedSessionId).catch(() =>
+          setErrorMessage('Đã lưu, nhưng chưa tải lại được trạng thái dự thi. Vui lòng tải lại trang.')
+        ),
+      ]);
     } catch (err: any) {
       setErrorMessage(err.response?.data?.message || 'Có lỗi xảy ra khi lưu điểm danh.');
     } finally {
@@ -179,6 +196,7 @@ export const AttendancePage: React.FC = () => {
           <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 self-start lg:self-auto">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setMode('session')}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
                 mode === 'session'
@@ -191,6 +209,7 @@ export const AttendancePage: React.FC = () => {
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => setMode('matrix')}
               className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
                 mode === 'matrix'
@@ -211,8 +230,11 @@ export const AttendancePage: React.FC = () => {
               Lớp học phần
             </label>
             <select
+              disabled={saving}
               value={selectedClassId}
               onChange={(e) => {
+                setSelectedClass(null);
+                setSelectedSessionId('');
                 setSelectedClassId(e.target.value);
                 setSearchParams({ classId: e.target.value });
               }}
@@ -232,6 +254,7 @@ export const AttendancePage: React.FC = () => {
                 Tuần học
               </label>
               <select
+                disabled={saving}
                 value={selectedSessionId}
                 onChange={(e) => setSelectedSessionId(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-semibold text-[#24305E] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#374785]/20"
@@ -250,6 +273,7 @@ export const AttendancePage: React.FC = () => {
       {/* MODE A: SESSION ATTENDANCE */}
       {mode === 'session' ? (
         <>
+          {!sessionData && errorMessage && <p role="alert" className="text-rose-600">{errorMessage}</p>}
           {sessionData && (
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
@@ -275,6 +299,7 @@ export const AttendancePage: React.FC = () => {
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={handleMarkAllPresent}
                     className="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-[#15803D] border border-emerald-200 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5"
                   >
@@ -285,11 +310,12 @@ export const AttendancePage: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleSaveAttendance}
-                    disabled={saving}
+                    disabled={saving || pending.length === 0}
+                    aria-busy={saving}
                     className="px-4 py-2 bg-[#374785] hover:bg-[#24305E] disabled:opacity-50 text-white rounded-lg text-xs font-bold shadow-sm transition-colors flex items-center gap-1.5"
                   >
-                    <Save className="w-4 h-4" />
-                    <span>{saving ? 'Đang lưu...' : 'Lưu điểm danh'}</span>
+                    {saving ? <InlineSpinner /> : <Save className="w-4 h-4" />}
+                    <span>{saving ? 'Đang lưu...' : pending.length ? `Lưu thay đổi (${pending.length})` : 'Đã lưu điểm danh'}</span>
                   </button>
                 </div>
               </div>
@@ -298,7 +324,7 @@ export const AttendancePage: React.FC = () => {
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-[#15803D] font-semibold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>
-                    {successMessage} (Hệ thống đã tự động cập nhật trạng thái cảnh báo học vụ).
+                    {successMessage}
                   </span>
                 </div>
               )}
@@ -408,6 +434,7 @@ export const AttendancePage: React.FC = () => {
                             <div className="inline-flex rounded-lg p-1 bg-slate-100 gap-1">
                               <button
                                 type="button"
+                                disabled={saving}
                                 onClick={() => handleStatusChange(s.id, 'PRESENT')}
                                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
                                   status === 'PRESENT'
@@ -420,6 +447,7 @@ export const AttendancePage: React.FC = () => {
 
                               <button
                                 type="button"
+                                disabled={saving}
                                 onClick={() => handleStatusChange(s.id, 'LATE')}
                                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
                                   status === 'LATE'
@@ -432,6 +460,7 @@ export const AttendancePage: React.FC = () => {
 
                               <button
                                 type="button"
+                                disabled={saving}
                                 onClick={() => handleStatusChange(s.id, 'EXCUSED_ABSENCE')}
                                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
                                   status === 'EXCUSED_ABSENCE'
@@ -444,6 +473,7 @@ export const AttendancePage: React.FC = () => {
 
                               <button
                                 type="button"
+                                disabled={saving}
                                 onClick={() => handleStatusChange(s.id, 'UNEXCUSED_ABSENCE')}
                                 className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all ${
                                   status === 'UNEXCUSED_ABSENCE'
@@ -459,7 +489,8 @@ export const AttendancePage: React.FC = () => {
                           <td className="py-3 px-4">
                             <input
                               type="text"
-                              value={item.note || ''}
+                              disabled={saving}
+                              value={attendanceNote(item.status, item.note)}
                               onChange={(e) => handleNoteChange(s.id, e.target.value)}
                               placeholder="Ghi chú lý do..."
                               className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#374785]"
@@ -479,7 +510,11 @@ export const AttendancePage: React.FC = () => {
         <Suspense fallback={<LoadingSpinner message="Đang khởi tạo Ma trận Điểm danh 15 tuần..." />}>
           <AttendanceMatrix
             classDetail={selectedClass}
-            onRecordUpdated={() => selectedClassId && fetchClassDetail(selectedClassId)}
+            onRecordUpdated={() => {
+              setRevision(value => value + 1);
+              fetchClassDetail(selectedClassId);
+              notifyWarningsChanged();
+            }}
           />
         </Suspense>
       )}

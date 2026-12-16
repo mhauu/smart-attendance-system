@@ -38,9 +38,11 @@ Vào mục **Điểm danh** trên thanh bên (hoặc nhấn **Mở sổ điểm 
 2. Sử dụng nút **Tất cả có mặt** để đánh dấu nhanh cả lớp, sau đó điều chỉnh lại những sinh viên đi trễ hoặc vắng:
    - **Có mặt**: Tham gia đầy đủ.
    - **Đi trễ**: Ghi nhận đi muộn.
-   - **Có phép**: Vắng có lý do hợp lệ *(không tính vào số buổi vắng để cấm thi)*.
+   - **Có phép**: Vắng có lý do hợp lệ. Chỉ số buổi vượt hạn mức nghỉ phép của môn mới tính vào ngưỡng cấm thi.
    - **Vắng**: Vắng không phép *(tính vào ngưỡng cảnh báo và cấm thi)*.
-3. Nhập **Ghi chú lý do** (nếu cần) và nhấn **Lưu điểm danh**. Hệ thống sẽ tự động cập nhật dữ liệu cảnh báo học vụ ngay lập tức.
+3. Nhập **Ghi chú lý do** nếu cần và nhấn **Lưu thay đổi (n)**. Số trong ngoặc là số sinh viên cần lưu, kể cả những dòng chưa từng được điểm danh. Khi lưu lần đầu, hãy kiểm tra cả những dòng mặc định **Có mặt**.
+4. Sau khi đã đóng phiên QR/OTP, bạn vẫn có thể chuyển một sinh viên từ **Vắng** sang **Có mặt** hoặc **Đi trễ** và nhấn **Lưu thay đổi (1)**. Hệ thống xóa ghi chú vắng tự động, giữ ghi chú riêng và tính lại các tuần bị ảnh hưởng.
+5. Cảnh báo hết hiệu lực sẽ chuyển sang **Đã xử lý**. Nếu tổng số buổi vắng tính đến buổi mới nhất xuống dưới ngưỡng cấm thi, hệ thống gỡ lệnh cấm thi do vắng học. Sinh viên vẫn có thể còn cảnh báo ở mức nhẹ hơn.
 
 #### Chế độ B — Ma trận 15 Tuần (`W01` – `W15`)
 1. Nhấn chuyển sang tab **Ma trận 15 Tuần** ở góc trên bên phải.
@@ -62,6 +64,23 @@ Vào mục **Cảnh báo học vụ** (hoặc biểu tượng chuông trên than
 
 ### 2.5 Danh bạ Sinh viên
 Vào mục **Sinh viên**, nhập mã SV hoặc họ tên vào ô tìm kiếm, sau đó nhấn vào dòng sinh viên để mở **Hồ sơ Chuyên cần** hiển thị chi tiết tỷ lệ đi học và số buổi vắng ở từng môn.
+
+### 2.6 Tạo tài khoản giảng viên và sinh viên khi import Excel
+1. Trong tài khoản Phòng Đào tạo, mở **Import Excel (2 Sheet)**, tải file mẫu rồi điền thông tin lớp ở sheet 1 và danh sách sinh viên ở sheet 2.
+2. Chọn file, kiểm tra bản xem trước và nhấn **Xác nhận Import dữ liệu**. Hệ thống tạo tài khoản còn thiếu cho giảng viên và sinh viên, kể cả khi đã có hồ sơ. Nếu đã có tài khoản cùng email, đúng vai trò và chưa gắn với hồ sơ nào, hệ thống sẽ liên kết tài khoản đó và giữ nguyên mật khẩu.
+3. Xem số **Tài khoản GV mới**, **Tài khoản SV mới** và các dòng cảnh báo. Nếu email thuộc về người khác hoặc sai vai trò, hệ thống bỏ qua dòng đó. Kiểm tra lại mã và email trước khi nhập lại.
+
+Giảng viên đăng nhập bằng `EmailGV`, sinh viên dùng `EmailSV`. Nếu để trống, hệ thống dùng mã tương ứng viết thường kèm `@school.edu.vn`, ví dụ `gv005@school.edu.vn` hoặc `sv220001@school.edu.vn`. Với hồ sơ cũ, hệ thống ưu tiên email đã lưu. Mật khẩu mặc định chỉ áp dụng cho tài khoản mới và được hiển thị trong kết quả import.
+
+#### Theo dõi file lớn
+- Dùng `.xlsx` cho file lớn, tối đa 50 MB. Định dạng `.xls` cũ hỗ trợ tối đa 5 MB. Để giữ số 0 đầu mã sinh viên, đặt cột mã ở dạng văn bản trong Excel.
+- Sau khi tải lên, bạn có thể chuyển trang. Hệ thống đọc file ở chế độ nền, hiển thị tối đa 20 dòng mẫu mỗi sheet cùng tổng số dòng hợp lệ và tối đa 100 lỗi đầu tiên. Nhấn **Xác nhận Import dữ liệu** trong vòng một giờ để bắt đầu ghi.
+- Mở lại **Import Excel (2 Sheet)** bằng cùng tài khoản để xem tiến độ. Tổng số dòng gồm hai sheet, không tính tiêu đề. Số dòng đã xử lý tính cả các dòng bị bỏ qua và cập nhật sau từng lô, tối đa 100 dòng lớp hoặc 1.000 dòng sinh viên. Xem riêng số lượt ghi danh và số tài khoản mới.
+- **Dừng import** sẽ chờ lô đang chạy kết thúc. Các lô đã lưu vẫn còn trong cơ sở dữ liệu. Nếu một lô lỗi, hệ thống hủy các thay đổi của lô đó rồi dừng. Kiểm tra kết quả trước khi nhập lại. Kết quả gần nhất được giữ một giờ hoặc đến khi chọn file mới.
+- Nếu backend khởi động lại, tác vụ đang chạy sẽ bị gián đoạn. Kiểm tra các lô đã lưu rồi tải lại file để tiếp tục. Hệ thống kiểm tra các tài khoản và lượt ghi danh đã có để tránh tạo trùng.
+
+### 2.7 Đóng phiên điểm danh QR/OTP
+Nhấn **Đóng & Đánh vắng SV chưa điểm danh** để chốt buổi học hoặc **Đóng phiên không lưu** để hủy các lượt điểm danh của phiên. Trong lúc xử lý, nút vừa chọn hiển thị vòng xoay nhỏ và cả hai nút tạm khóa. Hãy chờ trạng thái **Đã đóng** hoặc thông báo lỗi.
 
 ---
 

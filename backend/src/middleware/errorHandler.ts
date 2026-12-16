@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { MulterError } from 'multer';
 import { ZodError } from 'zod';
 import { Prisma } from '@prisma/client';
 
@@ -10,6 +11,11 @@ export function errorHandler(
   _next: NextFunction
 ): void {
   console.error(`[Lỗi] ${req.method} ${req.path}:`, err.message);
+
+  if (err instanceof MulterError && err.code === 'LIMIT_FILE_SIZE') {
+    res.status(413).json({ success: false, message: 'File vượt quá dung lượng cho phép.' });
+    return;
+  }
 
   // Lỗi xác thực dữ liệu đầu vào (Zod Validation)
   if (err instanceof ZodError) {
@@ -27,6 +33,14 @@ export function errorHandler(
 
   // Lỗi ràng buộc cơ sở dữ liệu Prisma
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2028') {
+      res.status(503).json({
+        success: false,
+        error: 'GIAO_DICH_GIAN_DOAN',
+        message: 'Giao dịch bị gián đoạn hoặc quá thời gian chờ. Vui lòng thử lưu lại.',
+      });
+      return;
+    }
     if (err.code === 'P2002') {
       res.status(409).json({
         success: false,

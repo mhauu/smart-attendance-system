@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Html5Qrcode } from 'html5-qrcode';
 import api from '../api/client';
+import { notifyWarningsChanged } from '../attendance';
 import { useAuthStore } from '../stores/authStore';
-import { LoadingSpinner } from '../components/LoadingSpinner';
+import { InlineSpinner, LoadingSpinner } from '../components/LoadingSpinner';
 import {
   QrCode,
   KeyRound,
@@ -52,7 +53,8 @@ export const SmartCheckinPage: React.FC = () => {
   const [checkIpEnabled, setCheckIpEnabled] = useState(true);
   const [liveState, setLiveState] = useState<any>(null);
   const [opening, setOpening] = useState(false);
-  const [closing, setClosing] = useState(false);
+  const [closeAction, setCloseAction] = useState<'discard' | 'markAbsent' | null>(null);
+  const closing = closeAction !== null;
 
   // ─── STUDENT STATE ─────────────────────────────────────────
   const [activeSessions, setActiveSessions] = useState<any[]>([]);
@@ -195,17 +197,23 @@ export const SmartCheckinPage: React.FC = () => {
   };
 
   const handleCloseCheckin = async (markAbsentForMissing: boolean) => {
-    if (!liveState?.id) return;
-    setClosing(true);
+    if (!liveState?.id || closing || opening) return;
+    setCloseAction(markAbsentForMissing ? 'markAbsent' : 'discard');
     setErrorMsg('');
     try {
       await api.post(`/checkin/${liveState.id}/close`, { markAbsentForMissing });
-      const res = await api.get(`/checkin/${liveState.id}/live`);
-      setLiveState(res.data.data);
+      if (markAbsentForMissing) notifyWarningsChanged();
+      try {
+        const res = await api.get(`/checkin/${liveState.id}/live`);
+        setLiveState(res.data.data);
+      } catch {
+        setLiveState(null);
+        setErrorMsg('Đã đóng phiên nhưng chưa tải được kết quả. Vui lòng kiểm tra sổ điểm danh.');
+      }
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Lỗi khi đóng phiên điểm danh.');
     } finally {
-      setClosing(false);
+      setCloseAction(null);
     }
   };
 
@@ -473,8 +481,10 @@ export const SmartCheckinPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submittingCheckin || otpInput.length !== 6}
-                  className="w-full py-3 bg-[#374785] hover:bg-[#24305E] disabled:bg-slate-300 text-white font-bold rounded-xl text-sm transition-colors"
+                  aria-busy={submittingCheckin}
+                  className="inline-flex items-center justify-center gap-2 w-full py-3 bg-[#374785] hover:bg-[#24305E] disabled:bg-slate-300 text-white font-bold rounded-xl text-sm transition-colors"
                 >
+                  {submittingCheckin && <InlineSpinner />}
                   {submittingCheckin ? 'Đang xác thực GPS & IP...' : 'Xác nhận Điểm danh'}
                 </button>
               </form>
@@ -646,10 +656,11 @@ export const SmartCheckinPage: React.FC = () => {
           <button
             type="button"
             disabled={opening || closing || !selectedSessionId}
+            aria-busy={opening}
             onClick={handleOpenCheckin}
             className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#24305E] hover:bg-[#374785] text-white text-xs font-bold rounded-lg transition-colors"
           >
-            <QrCode className="w-4 h-4 text-[#F8E9A1]" />
+            {opening ? <InlineSpinner /> : <QrCode className="w-4 h-4 text-[#F8E9A1]" />}
             <span>{opening ? 'Đang mở phiên...' : 'Mở phiên & Chiếu QR/OTP'}</span>
           </button>
         </div>
@@ -672,7 +683,7 @@ export const SmartCheckinPage: React.FC = () => {
                   liveState.isActive ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
                 }`}
               >
-                {liveState.isActive ? 'Đang mở' : 'Đã đóng'}
+                {closing ? 'Đang đóng' : liveState.isActive ? 'Đang mở' : 'Đã đóng'}
               </span>
             </div>
 
@@ -706,18 +717,22 @@ export const SmartCheckinPage: React.FC = () => {
                 <button
                   type="button"
                   disabled={closing || opening}
+                  aria-busy={closeAction === 'discard'}
                   onClick={() => handleCloseCheckin(false)}
-                  className="flex-1 py-2.5 bg-white/10 hover:bg-white/20 text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5"
+                  className="flex-1 px-2 py-2.5 bg-white/10 hover:bg-white/20 disabled:cursor-wait text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5"
                 >
-                  <Power className="w-4 h-4" /> Đóng phiên không lưu
+                  {closeAction === 'discard' ? <InlineSpinner /> : <Power className="w-4 h-4 shrink-0" />}
+                  {closeAction === 'discard' ? 'Đang đóng phiên...' : 'Đóng phiên không lưu'}
                 </button>
                 <button
                   type="button"
                   disabled={closing || opening}
+                  aria-busy={closeAction === 'markAbsent'}
                   onClick={() => handleCloseCheckin(true)}
-                  className="flex-1 py-2.5 bg-[#F76C6C] hover:bg-rose-600 text-white text-xs font-bold rounded-lg"
+                  className="flex-1 px-2 py-2.5 bg-[#F76C6C] hover:bg-rose-600 disabled:cursor-wait text-white text-xs font-bold rounded-lg flex items-center justify-center gap-1.5"
                 >
-                  Đóng & Đánh vắng SV chưa điểm danh
+                  {closeAction === 'markAbsent' && <InlineSpinner />}
+                  {closeAction === 'markAbsent' ? 'Đang đóng phiên và đánh vắng...' : 'Đóng & Đánh vắng SV chưa điểm danh'}
                 </button>
               </div>
             )}

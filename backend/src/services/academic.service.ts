@@ -67,7 +67,7 @@ export class AcademicService {
         skip,
         take: limit,
         include: {
-          _count: { select: { enrollments: true, earlyWarnings: true } },
+          _count: { select: { enrollments: true, earlyWarnings: { where: { isResolved: false } } } },
         },
         orderBy: { studentCode: 'asc' },
       }),
@@ -123,7 +123,7 @@ export class AcademicService {
           select: {
             enrollments: true,
             sessions: true,
-            earlyWarnings: true,
+            earlyWarnings: { where: { isResolved: false } },
           },
         },
       },
@@ -194,6 +194,7 @@ export class AcademicService {
           },
         },
         earlyWarnings: {
+          where: { isResolved: false },
           include: {
             classSection: {
               include: { course: true },

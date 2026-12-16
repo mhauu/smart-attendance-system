@@ -1,5 +1,6 @@
 import multer from 'multer';
 import path from 'path';
+import { tmpdir } from 'os';
 import fs from 'fs';
 import { AppError } from './errorHandler';
 
@@ -34,10 +35,14 @@ export const uploadProofImage = multer({
   },
 });
 
+const importDir = path.join(tmpdir(), 'smart-attendance-imports');
+fs.mkdirSync(importDir, { recursive: true, mode: 0o700 });
+
 export const uploadExcelFile = multer({
-  storage: multer.memoryStorage(),
+  // File Excel không nằm trong thư mục /uploads được phục vụ công khai.
+  dest: importDir,
   limits: {
-    fileSize: 5 * 1024 * 1024, // Tối đa 5MB
+    fileSize: 50 * 1024 * 1024, // .xls cũ vẫn giới hạn 5 MB
   },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();

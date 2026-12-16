@@ -97,7 +97,7 @@ describe('Đóng phiên điểm danh QR/OTP', () => {
     });
     expect(tx.attendanceRecord.deleteMany).not.toHaveBeenCalled();
     expect(tx.checkinViolation.deleteMany).not.toHaveBeenCalled();
-    expect(evaluateWarnings).toHaveBeenCalledWith('section', 1);
+    expect(evaluateWarnings).toHaveBeenCalledWith('section', 1, tx);
   });
 
   it('giới hạn dữ liệu QR cũ cần hủy theo nguồn và thời gian của phiên', async () => {

@@ -1,8 +1,9 @@
 import * as xlsx from 'xlsx';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma';
-import { SessionStatus, UserRole } from '@prisma/client';
+import { importClasses, importStudents, loadSections, newStats } from './import-batch';
 import { AppError } from '../middleware/errorHandler';
+import { loginSchema } from '../validators/auth.validator';
 
 export interface ParsedClassRow {
   rowNumber: number;
@@ -41,11 +42,15 @@ function normalizeHeaderKey(key: string): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-function pickField(row: Record<string, any>, aliases: string[]): string {
-  const normalizedMap: Record<string, any> = {};
+function normalizeRow(row: Record<string, unknown>) {
+  const normalizedMap: Record<string, any> = Object.create(null);
   for (const [k, v] of Object.entries(row)) {
     normalizedMap[normalizeHeaderKey(k)] = v;
   }
+  return normalizedMap;
+}
+
+function pickField(normalizedMap: Record<string, unknown>, aliases: string[]): string {
   for (const alias of aliases) {
     const val = normalizedMap[normalizeHeaderKey(alias)];
     if (val !== undefined && val !== null && String(val).trim() !== '') {
@@ -54,6 +59,15 @@ function pickField(row: Record<string, any>, aliases: string[]): string {
   }
   return '';
 }
+
+export const CLASS_BATCH = 100;
+export const STUDENT_BATCH = 1000;
+export type Preview = ReturnType<ImportService['parseRows']>;
+export type ImportStats = ReturnType<typeof newStats>;
+export type BatchSource = {
+  classes: AsyncIterable<ParsedClassRow[]>;
+  students: AsyncIterable<ParsedStudentRow[]>;
+};
 
 export class ImportService {
   /**
@@ -95,7 +109,7 @@ export class ImportService {
       {
         MaSV: 'SV220001',
         HoTenSV: 'Nguyễn Minh Quân',
-        EmailSV: 'sv.quan@school.edu.vn',
+        EmailSV: 'sv220001@school.edu.vn',
         LopSH: '22DTH01',
         ChuyenNganh: 'Kỹ thuật phần mềm',
         NienKhoa: '2022-2026',
@@ -143,13 +157,18 @@ export class ImportService {
       defval: '',
     });
 
+    return this.parseRows(sheet1Name, sheet2Name, rawSheet1, rawSheet2);
+  }
+
+  parseRows(sheet1Name: string, sheet2Name: string, rawSheet1: Record<string, unknown>[], rawSheet2: Record<string, unknown>[]) {
     const errors: Array<{ sheet: string; row: number; message: string }> = [];
     const classes: ParsedClassRow[] = [];
     const students: ParsedStudentRow[] = [];
 
     // 1. Parse Sheet 1: Nhóm lớp & Giảng viên
-    rawSheet1.forEach((row, idx) => {
-      const rowNum = idx + 2;
+    rawSheet1.forEach((raw, idx) => {
+      const rowNum = typeof raw.__rowNum__ === 'number' ? raw.__rowNum__ + 1 : idx + 2;
+      const row = normalizeRow(raw);
       const sectionCode = pickField(row, ['MaNhomLop', 'MaLHP', 'SectionCode', 'NhomLop']);
       const courseCode = pickField(row, ['MaMon', 'MaMonHoc', 'CourseCode']);
       const courseName = pickField(row, ['TenMon', 'TenMonHoc', 'CourseName']) || `Môn ${courseCode}`;
@@ -165,6 +184,11 @@ export class ImportService {
           row: rowNum,
           message: 'Thiếu thông tin bắt buộc (MaNhomLop, MaMon, MaGV hoặc HoTenGV).',
         });
+        return;
+      }
+
+      if (!loginSchema.shape.email.safeParse(teacherEmail).success) {
+        errors.push({ sheet: sheet1Name, row: rowNum, message: 'EmailGV không hợp lệ.' });
         return;
       }
 
@@ -193,8 +217,9 @@ export class ImportService {
     });
 
     // 2. Parse Sheet 2: Sinh viên & Mã môn đăng ký
-    rawSheet2.forEach((row, idx) => {
-      const rowNum = idx + 2;
+    rawSheet2.forEach((raw, idx) => {
+      const rowNum = typeof raw.__rowNum__ === 'number' ? raw.__rowNum__ + 1 : idx + 2;
+      const row = normalizeRow(raw);
       const studentCode = pickField(row, ['MaSV', 'MaSinhVien', 'StudentCode']);
       const fullName = pickField(row, ['HoTenSV', 'HoVaTen', 'TenSV', 'FullName']);
       const email =
@@ -217,6 +242,11 @@ export class ImportService {
           row: rowNum,
           message: 'Thiếu MaSV hoặc HoTenSV.',
         });
+        return;
+      }
+
+      if (!loginSchema.shape.email.safeParse(email).success) {
+        errors.push({ sheet: sheet2Name, row: rowNum, message: 'EmailSV không hợp lệ.' });
         return;
       }
 
@@ -264,16 +294,12 @@ export class ImportService {
     };
   }
 
-  /**
-   * Thực thi Import dữ liệu 2 Sheet vào DB trong Transaction + tự động tạo tài khoản đăng nhập
-   */
-  async executeImport(buffer: Buffer, semesterId?: string) {
-    const parsed = this.parseAndValidateWorkbook(buffer);
-
-    if (parsed.classes.length === 0 && parsed.students.length === 0) {
-      throw new AppError('Không có dữ liệu hợp lệ để import.', 400, 'EMPTY_IMPORT');
-    }
-
+  async importBatches(
+    source: BatchSource,
+    semesterId: string | undefined,
+    onCommit: (phase: 'classes' | 'students', count: number, stats: ImportStats) => void,
+    cancelled: () => boolean
+  ) {
     // Tìm học kỳ đích (hoặc tạo học kỳ mặc định nếu chưa có)
     let semester = semesterId
       ? await prisma.semester.findUnique({ where: { id: semesterId } })
@@ -297,220 +323,27 @@ export class ImportService {
       });
     }
 
-    // Hash mật khẩu mặc định 1 lần duy nhất để tối ưu hiệu năng khi import hàng loạt
-    const [defaultTeacherHash, defaultStudentHash] = await Promise.all([
-      bcrypt.hash('Teacher@123', 10),
-      bcrypt.hash('Student@123', 10),
+    const stats = newStats();
+    const [teacherHash, studentHash] = await Promise.all([
+      bcrypt.hash(stats.defaultPasswords.teacher, 10),
+      bcrypt.hash(stats.defaultPasswords.student, 10),
     ]);
 
-    const stats = {
-      createdTeacherAccounts: 0,
-      upsertedCourses: 0,
-      upsertedClassSections: 0,
-      createdSessions: 0,
-      createdStudentAccounts: 0,
-      createdEnrollments: 0,
-      warnings: [] as string[],
-      defaultPasswords: {
-        teacher: 'Teacher@123',
-        student: 'Student@123',
-      },
-    };
-
-    // 1. Xử lý Sheet 1: Tạo/Cập nhật Giảng viên (+ User), Môn học, Lớp học phần (+ 15 buổi học)
-    for (const cls of parsed.classes) {
-      // 1a. Course
-      const course = await prisma.course.upsert({
-        where: { code: cls.courseCode },
-        update: { name: cls.courseName, credits: cls.credits },
-        create: {
-          code: cls.courseCode,
-          name: cls.courseName,
-          credits: cls.credits,
-          totalSessions: 15,
-          maxAbsentAllowed: 3,
-          maxExcusedAllowed: 2,
-        },
-      });
-      stats.upsertedCourses++;
-
-      // 1b. Teacher + User account
-      let teacher = await prisma.teacher.findFirst({
-        where: { OR: [{ teacherCode: cls.teacherCode }, { email: cls.teacherEmail }] },
-      });
-
-      if (!teacher) {
-        let user = await prisma.user.findUnique({ where: { email: cls.teacherEmail } });
-        if (!user) {
-          user = await prisma.user.create({
-            data: {
-              email: cls.teacherEmail,
-              passwordHash: defaultTeacherHash,
-              fullName: cls.teacherName,
-              role: UserRole.TEACHER,
-            },
-          });
-          stats.createdTeacherAccounts++;
-        }
-
-        teacher = await prisma.teacher.create({
-          data: {
-            teacherCode: cls.teacherCode,
-            fullName: cls.teacherName,
-            email: cls.teacherEmail,
-            userId: user.id,
-          },
-        });
-      }
-
-      // 1c. ClassSection
-      const existingSection = await prisma.classSection.findUnique({
-        where: { sectionCode: cls.sectionCode },
-      });
-
-      const section = await prisma.classSection.upsert({
-        where: { sectionCode: cls.sectionCode },
-        update: {
-          courseId: course.id,
-          semesterId: semester.id,
-          teacherId: teacher.id,
-          room: cls.room,
-          dayOfWeek: cls.dayOfWeek,
-          startPeriod: cls.startPeriod,
-          endPeriod: cls.endPeriod,
-          maxStudents: cls.maxStudents,
-        },
-        create: {
-          sectionCode: cls.sectionCode,
-          courseId: course.id,
-          semesterId: semester.id,
-          teacherId: teacher.id,
-          room: cls.room,
-          dayOfWeek: cls.dayOfWeek,
-          startPeriod: cls.startPeriod,
-          endPeriod: cls.endPeriod,
-          maxStudents: cls.maxStudents,
-        },
-      });
-      stats.upsertedClassSections++;
-
-      // Tự sinh 15 buổi học nếu là lớp học phần mới
-      if (!existingSection) {
-        const baseDate = new Date(semester.startDate);
-        const sessionsData = Array.from({ length: 15 }, (_, idx) => {
-          const weekNum = idx + 1;
-          const d = new Date(baseDate.getTime() + idx * 7 * 24 * 60 * 60 * 1000);
-          return {
-            classSectionId: section.id,
-            sessionNumber: weekNum,
-            sessionDate: d,
-            topic: `Tuần ${weekNum} - ${cls.courseName}`,
-            status: SessionStatus.SCHEDULED,
-            isMakeup: false,
-          };
-        });
-        await prisma.attendanceSession.createMany({
-          data: sessionsData,
-          skipDuplicates: true,
-        });
-        stats.createdSessions += 15;
-      }
+    // Chỉ công bố thống kê khi giao dịch của lô đã hoàn tất.
+    const options = { maxWait: 10000, timeout: 60000 };
+    for await (const rows of source.classes) {
+      if (cancelled()) break;
+      await prisma.$transaction(tx => importClasses(tx, rows, teacherHash, semester, stats), options);
+      onCommit('classes', rows.length, { ...stats, warnings: [...stats.warnings] });
     }
 
-    // 2. Tải danh sách ClassSection hiện có để phân bổ sinh viên theo Mã môn học (hoặc Mã LHP)
-    const allSections = await prisma.classSection.findMany({
-      where: { semesterId: semester.id },
-      include: {
-        course: { select: { code: true } },
-        _count: { select: { enrollments: true } },
-      },
-    });
-
-    const sectionCountMap = new Map<string, number>();
-    for (const s of allSections) {
-      sectionCountMap.set(s.id, s._count.enrollments);
+    let sections: Awaited<ReturnType<typeof loadSections>> | undefined;
+    for await (const rows of source.students) {
+      if (cancelled()) break;
+      const current = sections ??= await loadSections(semester.id);
+      await prisma.$transaction(tx => importStudents(tx, rows, studentHash, current, stats), options);
+      onCommit('students', rows.length, { ...stats, warnings: [...stats.warnings] });
     }
-
-    // 3. Xử lý Sheet 2: Tạo/Cập nhật Sinh viên (+ User) và Ghi danh vào lớp học phần
-    for (const stu of parsed.students) {
-      let student = await prisma.student.findFirst({
-        where: { OR: [{ studentCode: stu.studentCode }, { email: stu.email }] },
-      });
-
-      if (!student) {
-        let user = await prisma.user.findUnique({ where: { email: stu.email } });
-        if (!user) {
-          user = await prisma.user.create({
-            data: {
-              email: stu.email,
-              passwordHash: defaultStudentHash,
-              fullName: stu.fullName,
-              role: UserRole.STUDENT,
-            },
-          });
-          stats.createdStudentAccounts++;
-        }
-
-        student = await prisma.student.create({
-          data: {
-            studentCode: stu.studentCode,
-            fullName: stu.fullName,
-            email: stu.email,
-            className: stu.className,
-            major: stu.major,
-            academicYear: stu.academicYear,
-            userId: user.id,
-          },
-        });
-      }
-
-      for (const code of stu.courseCodes) {
-        // Hỗ trợ khớp trực tiếp theo Mã LHP (IT005.N11) hoặc theo Mã môn học (IT005)
-        let targetSection = allSections.find((s) => s.sectionCode.toUpperCase() === code);
-        if (!targetSection) {
-          const candidates = allSections
-            .filter((s) => s.course.code.toUpperCase() === code)
-            .sort(
-              (a, b) => (sectionCountMap.get(a.id) || 0) - (sectionCountMap.get(b.id) || 0)
-            );
-          targetSection =
-            candidates.find((c) => (sectionCountMap.get(c.id) || 0) < c.maxStudents) ||
-            candidates[0];
-        }
-
-        if (!targetSection) {
-          stats.warnings.push(
-            `Dòng ${stu.rowNumber} (${stu.studentCode}): Không tìm thấy lớp học phần nào mở cho mã môn "${code}".`
-          );
-          continue;
-        }
-
-        const existingEnroll = await prisma.enrollment.findUnique({
-          where: {
-            classSectionId_studentId: {
-              classSectionId: targetSection.id,
-              studentId: student.id,
-            },
-          },
-        });
-
-        if (!existingEnroll) {
-          await prisma.enrollment.create({
-            data: {
-              classSectionId: targetSection.id,
-              studentId: student.id,
-            },
-          });
-          sectionCountMap.set(targetSection.id, (sectionCountMap.get(targetSection.id) || 0) + 1);
-          stats.createdEnrollments++;
-        }
-      }
-    }
-
-    return {
-      semester: { id: semester.id, name: semester.name },
-      stats,
-      parseErrors: parsed.errors,
-    };
+    return { semester: { id: semester.id, name: semester.name }, stats };
   }
 }

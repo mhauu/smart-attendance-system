@@ -76,16 +76,16 @@ Hệ thống gồm 2 ứng dụng tách biệt giao tiếp qua REST API định 
 - **Cảnh báo & Cấu hình**: `early_warnings` (`YELLOW`, `ORANGE`, `RED`, `DROP_RISK`, `isResolved`), `warning_rule_configs`, `audit_logs`.
 
 ### 3.2 Luồng đánh giá Cảnh báo Tự động (`WarningService`)
-Mỗi khi Giảng viên lưu điểm danh qua `POST /api/attendance/session/:sessionId/batch` hoặc cập nhật 1 ô qua `POST /api/attendance/session/:sessionId/single`:
-1. `AttendanceService` lưu/cập nhật bản ghi vào `attendance_records` và đánh dấu buổi học `COMPLETED`.
-2. Gọi `WarningService.evaluateClassAttendance(classSectionId, weekNumber)`.
-3. Thuật toán đếm số buổi `UNEXCUSED_ABSENCE` của từng sinh viên tính đến tuần hiện tại:
+1. `AttendanceService` kiểm tra sinh viên thuộc lớp rồi lưu các dòng thay đổi bằng một lệnh `INSERT ... ON CONFLICT`. Chỉ API lưu theo lô chốt buổi học thành `COMPLETED`. Dòng không đổi giữ nguyên giờ điểm danh.
+2. `WarningService.evaluateClassAttendance(classSectionId, fromWeek, tx, studentIds)` dùng chung giao dịch với thao tác ghi. Thời gian chờ lấy kết nối tối đa 10 giây và thời gian thực thi giao dịch tối đa 30 giây. Khi chốt QR/OTP, hệ thống đánh giá cả lớp.
+3. `assessAttendance` đọc các buổi chưa bị hủy theo thứ tự tuần, cộng số buổi vắng không phép với số buổi có phép vượt hạn mức, sau đó tính lại cảnh báo từ tuần sửa trở đi.
    - $\ge$ `maxAbsentAllowed` (mặc định 3 buổi / 15 tuần = 20%) $\rightarrow$ tạo cảnh báo mức `RED` và cập nhật `enrollments.status = 'PROHIBITED_EXAM'`.
    - Nghỉ liên tiếp nhiều tuần theo ngưỡng cấu hình $\rightarrow$ tạo cảnh báo mức `DROP_RISK`.
    - Vắng chạm ngưỡng giữa kỳ $\rightarrow$ tạo cảnh báo mức `ORANGE`.
    - Vắng 1 buổi $\rightarrow$ tạo cảnh báo mức `YELLOW`.
 
-> **Nguyên tắc**: Backend là nguồn chân lý duy nhất (Single Source of Truth) cho mọi tính toán cảnh báo. Frontend không tự tính toán lại mức cảnh báo.
+4. Cảnh báo không còn phù hợp được đánh dấu `isResolved` với tiền tố `[Tự gỡ sau khi cập nhật điểm danh]`. Cảnh báo được mở lại nếu vi phạm tái diễn. Hệ thống giữ quyết định xử lý thủ công nếu mức cảnh báo và số buổi vắng không đổi.
+5. `examStatusChange` dùng tổng số buổi vắng của toàn học phần. Hệ thống nhận diện lệnh cấm do chuyên cần bằng dòng cuối `Cấm thi do vắng N buổi` trong ghi chú hoặc bằng cảnh báo đỏ nếu dữ liệu cũ thiếu ghi chú. Khi đủ điều kiện, trạng thái trở về `STUDYING`. Các ghi chú khác và trạng thái `DROPPED` được giữ nguyên.
 
 ---
 
@@ -107,7 +107,7 @@ Tất cả route (trừ `/api/auth/login`) yêu cầu header `Authorization: Bea
 
 ### 4.3 Attendance (`/api/attendance`) — *(ADMIN, TEACHER)*
 - `GET /api/attendance/session/:sessionId` — Lấy danh sách điểm danh của một buổi học.
-- `POST /api/attendance/session/:sessionId/batch` — Lưu điểm danh cả lớp (`{ records: [{ studentId, status, note }] }`).
+- `POST /api/attendance/session/:sessionId/batch` — Lưu các dòng mới hoặc đã thay đổi (`{ records: [{ studentId, status, note }] }`).
 - `POST /api/attendance/session/:sessionId/single` — Cập nhật 1 sinh viên trong buổi học (dùng cho modal sửa ô trong Ma trận 15 tuần).
 
 ### 4.4 Warnings (`/api/warnings`)
@@ -158,3 +158,18 @@ npm --prefix frontend run build
 ```
 
 > **Lưu ý phát triển**: Trong `backend/src/app.ts`, rate limiter tự động bỏ qua khi `NODE_ENV=development` để thuận tiện cho việc kiểm thử liên tục trên môi trường local.
+
+## 7. Import Excel theo lô
+
+Các API dưới đây yêu cầu quyền ADMIN. Triển khai frontend và backend cùng phiên bản vì bước xác nhận dùng mã tác vụ thay cho file.
+
+| API | Hành vi |
+|---|---|
+| `POST /api/import/preview` | Nhận multipart `file`, trả HTTP 202 và mã `data.id`. Worker kiểm tra file và lưu các lô vào thư mục tạm ngoài `/uploads`. |
+| `GET /api/import/current` | Trả tác vụ gần nhất của người gọi hoặc `null`. Giao diện kiểm tra sau mỗi 1,5 giây khi đang xử lý. |
+| `POST /api/import/execute` | Nhận JSON gồm `jobId` và `semesterId` tùy chọn khi trạng thái là `ready`. Trả HTTP 202. |
+| `POST /api/import/:id/cancel` | Yêu cầu dừng ghi sau lô hiện tại. |
+
+Hàng đợi chạy tuần tự trên một tiến trình Node. Bản xem trước và kết quả hết hạn sau một giờ. Mỗi lô ghi tài khoản, hồ sơ và dữ liệu lớp hoặc ghi danh trong một giao dịch Prisma. Bộ đếm chỉ cập nhật sau khi giao dịch thành công. Dòng lỗi đã phát hiện ở bước đọc được tính ngay khi xác nhận.
+
+Trạng thái nằm trong bộ nhớ và các lô nằm trên ổ đĩa tạm của máy chạy backend. Chạy một instance trong cấu hình hiện tại. Nếu cần chạy nhiều instance hoặc tự phục hồi khi khởi động lại, cần chuyển hàng đợi và file sang nơi lưu trữ dùng chung có khả năng khôi phục.

@@ -1,4 +1,9 @@
 import React from 'react';
+import { Loader2 } from 'lucide-react';
+
+export const InlineSpinner = () => (
+  <Loader2 aria-hidden="true" className="w-4 h-4 shrink-0 animate-spin" />
+);
 
 interface LoadingSpinnerProps {
   message?: string;
