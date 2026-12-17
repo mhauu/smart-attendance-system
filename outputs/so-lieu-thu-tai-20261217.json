@@ -1,0 +1,228 @@
+[
+  {
+    "at": "2026-12-16T18:26:34.867Z",
+    "pool": "Starting a postgresql pool with 13 connections in PgBouncer mode."
+  },
+  {
+    "at": "2026-12-16T18:26:38.558Z",
+    "before": 12580531
+  },
+  {
+    "at": "2026-12-16T18:26:45.258Z",
+    "stage": "ready",
+    "readMs": 4954,
+    "summary": {
+      "totalClassRows": 1000,
+      "validClasses": 1000,
+      "totalStudentRows": 200000,
+      "validStudents": 200000,
+      "errorCount": 0
+    },
+    "peak": 158572544
+  },
+  {
+    "at": "2026-12-16T18:27:25.158Z",
+    "batches": 20,
+    "processed": 11000,
+    "writeMs": 39898,
+    "bytes": 24737459,
+    "peak": 162738176
+  },
+  {
+    "at": "2026-12-16T18:27:59.373Z",
+    "batches": 40,
+    "processed": 31000,
+    "writeMs": 74115,
+    "bytes": 35772083,
+    "peak": 162738176
+  },
+  {
+    "at": "2026-12-16T18:28:34.829Z",
+    "batches": 60,
+    "processed": 51000,
+    "writeMs": 109571,
+    "bytes": 46413491,
+    "peak": 162738176
+  },
+  {
+    "at": "2026-12-16T18:29:09.652Z",
+    "batches": 80,
+    "processed": 71000,
+    "writeMs": 144394,
+    "bytes": 57644723,
+    "peak": 162738176
+  },
+  {
+    "at": "2026-12-16T18:29:44.731Z",
+    "batches": 100,
+    "processed": 91000,
+    "writeMs": 179473,
+    "bytes": 68261555,
+    "peak": 164925440
+  },
+  {
+    "at": "2026-12-16T18:30:19.961Z",
+    "batches": 120,
+    "processed": 111000,
+    "writeMs": 214702,
+    "bytes": 79648435,
+    "peak": 164925440
+  },
+  {
+    "at": "2026-12-16T18:30:55.413Z",
+    "batches": 140,
+    "processed": 131000,
+    "writeMs": 250155,
+    "bytes": 90617523,
+    "peak": 164925440
+  },
+  {
+    "at": "2026-12-16T18:31:30.784Z",
+    "batches": 160,
+    "processed": 151000,
+    "writeMs": 285526,
+    "bytes": 101308083,
+    "peak": 165339136
+  },
+  {
+    "at": "2026-12-16T18:32:13.530Z",
+    "batches": 180,
+    "processed": 171000,
+    "writeMs": 328271,
+    "bytes": 111916723,
+    "peak": 165339136
+  },
+  {
+    "at": "2026-12-16T18:32:53.690Z",
+    "batches": 200,
+    "processed": 191000,
+    "writeMs": 368432,
+    "bytes": 123090611,
+    "peak": 165834752
+  },
+  {
+    "at": "2026-12-16T18:33:19.577Z",
+    "stage": "completed",
+    "writeMs": 386957,
+    "totalMs": 391911,
+    "batches": 210,
+    "stats": {
+      "createdTeacherAccounts": 100,
+      "createdStudentAccounts": 40000,
+      "upsertedCourses": 50,
+      "upsertedClassSections": 1000,
+      "createdSessions": 15000,
+      "createdEnrollments": 200000,
+      "skippedRows": 0,
+      "warningCount": 0
+    },
+    "peak": 167333888,
+    "bytes": 128538291,
+    "students": 40000,
+    "enrolled": 200000
+  },
+  {
+    "at": "2026-12-16T18:33:30.794Z",
+    "n": 1,
+    "ok": 1,
+    "saved": 1,
+    "p50": 4651,
+    "p95": 4651,
+    "elapsed": 4651,
+    "errors": []
+  },
+  {
+    "at": "2026-12-16T18:33:40.072Z",
+    "n": 3,
+    "ok": 3,
+    "saved": 3,
+    "p50": 5550,
+    "p95": 6759,
+    "elapsed": 6759,
+    "errors": []
+  },
+  {
+    "at": "2026-12-16T18:33:50.858Z",
+    "n": 5,
+    "ok": 4,
+    "saved": 4,
+    "p50": 6537,
+    "p95": 8382,
+    "elapsed": 8382,
+    "errors": [
+      "GIAO_DICH_GIAN_DOAN"
+    ],
+    "reason": "Giao dịch bị gián đoạn hoặc quá thời gian chờ. Vui lòng thử lưu lại."
+  },
+  {
+    "at": "2026-12-16T18:34:00.809Z",
+    "n": 4,
+    "ok": 4,
+    "saved": 4,
+    "p50": 4939,
+    "p95": 7562,
+    "elapsed": 7562,
+    "errors": []
+  },
+  {
+    "at": "2026-12-16T18:34:11.027Z",
+    "n": 4,
+    "ok": 4,
+    "saved": 4,
+    "p50": 5028,
+    "p95": 7674,
+    "elapsed": 7674,
+    "errors": []
+  },
+  {
+    "at": "2026-12-16T18:34:21.422Z",
+    "n": 5,
+    "ok": 4,
+    "saved": 4,
+    "p50": 6132,
+    "p95": 7713,
+    "elapsed": 7713,
+    "errors": [
+      "GIAO_DICH_GIAN_DOAN"
+    ],
+    "reason": "Giao dịch bị gián đoạn hoặc quá thời gian chờ. Vui lòng thử lưu lại."
+  },
+  {
+    "at": "2026-12-16T18:34:31.746Z",
+    "n": 4,
+    "ok": 4,
+    "saved": 4,
+    "p50": 5138,
+    "p95": 7767,
+    "elapsed": 7767,
+    "errors": []
+  },
+  {
+    "at": "2026-12-16T18:34:42.156Z",
+    "n": 5,
+    "ok": 4,
+    "saved": 4,
+    "p50": 6304,
+    "p95": 7853,
+    "elapsed": 7853,
+    "errors": [
+      "GIAO_DICH_GIAN_DOAN"
+    ],
+    "reason": "Giao dịch bị gián đoạn hoặc quá thời gian chờ. Vui lòng thử lưu lại."
+  },
+  {
+    "at": "2026-12-16T18:34:51.164Z",
+    "n": 3,
+    "ok": 3,
+    "saved": 3,
+    "p50": 5169,
+    "p95": 6495,
+    "elapsed": 6495,
+    "errors": []
+  },
+  {
+    "at": "2026-12-16T18:34:53.997Z",
+    "removed": true,
+    "bytes": 12973747
+  }
+]

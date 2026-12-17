@@ -89,6 +89,14 @@ Hệ thống gồm 2 ứng dụng tách biệt giao tiếp qua REST API định 
 
 ---
 
+### 3.3 Điểm danh QR/OTP đồng thời
+
+- `POST /api/checkin/student/submit` nhận từng lượt quét. Middleware xác minh JWT và gom truy vấn hồ sơ trong 100 ms. Trạng thái tài khoản lấy từ DB cho từng đợt. Với hai API sinh viên `active` và `submit`, yêu cầu có JWT sinh viên hợp lệ dùng hạn mức theo tài khoản. Các yêu cầu khác vẫn dùng hạn mức theo IP.
+- Backend gom lượt gửi cùng phiên trong 60 ms và xử lý tối đa 200 lượt mỗi lô. Nếu thiếu mã phiên, hệ thống tìm phiên theo OTP và lớp mà sinh viên đã ghi danh. Bên trong giao dịch, hệ thống xác minh lại mã và tư cách thành viên. Thời điểm nhận tại service dùng để kiểm tra OTP và tính đi trễ. Phiên phải còn mở và chưa hết hạn tại thời điểm lấy được khóa.
+- Mỗi tiến trình xử lý tuần tự các lô cùng phiên. Khóa PostgreSQL trên dòng phiên vẫn điều phối các tiến trình khác nhau và thao tác đóng phiên. Giữ cấu hình pool hiện có. Mỗi lô dùng một kết nối trong lúc ghi. Hàng đợi trong bộ nhớ có giới hạn và trả HTTP 503 khi quá tải.
+- OTP sai, sinh viên ngoài lớp hoặc lượt trùng chỉ ảnh hưởng yêu cầu tương ứng. IP và thiết bị được so sánh với các bản ghi liên quan trong DB và những lượt vừa chấp nhận trong cùng lô. Khi kiểm tra IP được bật, các sinh viên dùng chung mạng có thể bị gắn cờ dù thiết bị khác nhau.
+- Các bản ghi, vi phạm và lịch sử phục hồi được lưu cùng giao dịch. Nếu xảy ra lỗi ghi hoặc cạnh tranh với chỉnh sửa thủ công, giao dịch hoàn tác cả lô. Chỉ trả thành công sau khi commit. Khi kết nối bị gián đoạn, kiểm tra trạng thái điểm danh trước khi gửi lại.
+
 ## 4. Tham chiếu REST API (`/api`)
 
 Tất cả route (trừ `/api/auth/login`) yêu cầu header `Authorization: Bearer <token>`.

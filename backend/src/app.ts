@@ -5,6 +5,7 @@ import path from 'path';
 import rateLimit from 'express-rate-limit';
 import routes from './routes';
 import { errorHandler } from './middleware/errorHandler';
+import { rateLimitKey } from './middleware/authenticate';
 
 const app = express();
 app.set('trust proxy', true);
@@ -38,6 +39,7 @@ app.use('/uploads', express.static(path.resolve(__dirname, '../uploads')));
 
 // Global rate limiting (tắt hoặc nới lỏng trong môi trường development để không bị nghẽn)
 const globalLimiter = rateLimit({
+  keyGenerator: rateLimitKey,
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10), // 1 phút
   max: parseInt(process.env.RATE_LIMIT_MAX || '2000', 10), // Tăng lên 2000 requests/phút
   skip: () => process.env.NODE_ENV === 'development', // Bỏ qua rate limit khi đang dev

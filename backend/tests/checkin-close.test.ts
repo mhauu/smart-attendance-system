@@ -3,7 +3,7 @@ import { CheckinService, generateRotatingOtp } from '../src/services/checkin.ser
 
 const { prisma, tx, evaluateWarnings } = vi.hoisted(() => {
   const tx = {
-    $queryRaw: vi.fn(),
+    $queryRaw: vi.fn(), $executeRaw: vi.fn(),
     checkinSession: { findUnique: vi.fn(), update: vi.fn() },
     attendanceRecord: {
       findUnique: vi.fn(), findMany: vi.fn(),
@@ -11,11 +11,11 @@ const { prisma, tx, evaluateWarnings } = vi.hoisted(() => {
     },
     attendanceSession: { update: vi.fn() },
     enrollment: { findMany: vi.fn() },
-    checkinViolation: { deleteMany: vi.fn() },
+    checkinViolation: { deleteMany: vi.fn(), createManyAndReturn: vi.fn() },
   };
   return {
     tx,
-    prisma: { $transaction: vi.fn(), checkinSession: { findUnique: vi.fn() } },
+    prisma: { $transaction: vi.fn(), checkinSession: { findMany: vi.fn() } },
     evaluateWarnings: vi.fn(),
   };
 });
@@ -135,33 +135,30 @@ describe('Đóng phiên điểm danh QR/OTP', () => {
         classSection: { ...checkin.session.classSection, course: { name: 'Course' } },
       },
     };
-    prisma.checkinSession.findUnique.mockResolvedValue(active);
     tx.$queryRaw.mockResolvedValue([active]);
-    tx.attendanceRecord.findUnique.mockResolvedValue({
-      ...previous, id: 'previous-record', markedAt: previousMarkedAt,
-    });
-    tx.attendanceRecord.findMany.mockResolvedValue([]);
-    tx.attendanceRecord.updateMany.mockResolvedValue({ count: 1 });
+    tx.enrollment.findMany.mockResolvedValue([{ studentId: 'first', student: { studentCode: 'SV1', fullName: 'A' } }]);
+    tx.attendanceRecord.findMany.mockResolvedValue([{
+      ...previous, id: 'previous-record', studentId: 'first', markedAt: previousMarkedAt,
+    }]);
+    tx.$executeRaw.mockResolvedValue(1);
 
     await service.submitStudentCheckin('first', {
       checkinSessionId: 'qr', otp, lat: 10.87, lng: 106.80, ipAddress: '127.0.0.1',
     });
 
     expect(tx.checkinSession.update).toHaveBeenCalledWith({
-      where: { id: 'qr' },
+      where: { id: 'qr' }, select: { id: true },
       data: { attendanceChanges: { records: {
         first: { submittedAt: expect.any(String), previous },
       } } },
     });
-    expect(tx.attendanceRecord.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'previous-record', markedAt: previousMarkedAt },
-    }));
+    const updates = JSON.parse(tx.$executeRaw.mock.calls[0][1]);
+    expect(updates).toMatchObject([{ id: 'previous-record', previousTime: previousMarkedAt.toISOString() }]);
   });
 
   it('từ chối yêu cầu quét đang gửi khi phiên vừa đóng', async () => {
     const now = Date.now();
     const { otp } = generateRotatingOtp(checkin.secretSeed, checkin.rotationSeconds, now);
-    prisma.checkinSession.findUnique.mockResolvedValue({ ...checkin, expiresAt: new Date(now + 60_000) });
     tx.$queryRaw.mockResolvedValue([{ isActive: false }]);
 
     await expect(service.submitStudentCheckin('first', {
@@ -170,5 +167,71 @@ describe('Đóng phiên điểm danh QR/OTP', () => {
 
     expect(tx.attendanceRecord.updateMany).not.toHaveBeenCalled();
     expect(tx.attendanceRecord.createMany).not.toHaveBeenCalled();
+  });
+  function ready(count: number) {
+    const { otp } = generateRotatingOtp(checkin.secretSeed, checkin.rotationSeconds);
+    tx.$queryRaw.mockResolvedValue([{
+      ...checkin, checkIpEnabled: true, createdAt: new Date(), expiresAt: new Date(Date.now() + 60_000),
+      centerLat: 10, centerLng: 106, radiusMeters: 50, attendanceChanges: { records: {} },
+    }]);
+    tx.enrollment.findMany.mockResolvedValue(Array.from({ length: count }, (_, i) => ({
+      studentId: String(i), student: { studentCode: 'SV' + i, fullName: 'Name' + i },
+    })));
+    tx.attendanceRecord.findMany.mockResolvedValue([]);
+    tx.attendanceRecord.createMany.mockImplementation(({ data }) => ({ count: data.length }));
+    tx.checkinViolation.createManyAndReturn.mockImplementation(({ data }) => data);
+    return (i: number, overrides = {}) => service.submitStudentCheckin(String(i), {
+      checkinSessionId: 'qr', otp, lat: 10, lng: 106, deviceHash: 'd' + i, ipAddress: 'ip' + i, ...overrides,
+    });
+  }
+
+  it('ghi 100 sinh viên trong một giao dịch, một lần cập nhật nhật ký', async () => {
+    const scan = ready(100);
+    const responses = await Promise.all(Array.from({ length: 100 }, (_, i) => scan(i)));
+    expect(responses.every(r => r.checkedIn && !r.isFlagged)).toBe(true);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(tx.attendanceRecord.createMany).toHaveBeenCalledTimes(1);
+    expect(tx.attendanceRecord.createMany.mock.calls[0][0].data).toHaveLength(100);
+    expect(tx.checkinSession.update).toHaveBeenCalledTimes(1);
+    expect(Object.keys(tx.checkinSession.update.mock.calls[0][0].data.attendanceChanges.records)).toHaveLength(100);
+  });
+
+  it('tách lỗi từng người và phát hiện IP, thiết bị trùng ngay trong lô', async () => {
+    const scan = ready(3);
+    const results = await Promise.allSettled([
+      scan(0), scan(0), scan(1, { otp: 'xxxxxx' }), scan(99),
+      scan(2, { ipAddress: 'ip0', deviceHash: 'd0', lat: 1 }), scan(1),
+    ]);
+    expect(results).toMatchObject([
+      { status: 'fulfilled', value: { isFlagged: false } },
+      { status: 'rejected', reason: { code: 'ALREADY_CHECKED_IN' } },
+      { status: 'rejected', reason: { code: 'OTP_EXPIRED_OR_INVALID' } },
+      { status: 'rejected', reason: { code: 'NOT_ENROLLED' } },
+      { status: 'fulfilled', value: { isFlagged: true, violations: [
+        { violationType: 'GPS_OUT_OF_RANGE' }, { violationType: 'DUPLICATE_DEVICE' }, { violationType: 'DUPLICATE_IP' },
+      ] } },
+      { status: 'fulfilled', value: { isFlagged: false } },
+    ]);
+    expect(tx.attendanceRecord.createMany.mock.calls[0][0].data).toHaveLength(3);
+  });
+
+  it('không trả thành công nếu giao dịch không commit', async () => {
+    const scan = ready(2);
+    prisma.$transaction.mockImplementationOnce(async callback => {
+      await callback(tx);
+      throw new Error('rollback');
+    });
+    const results = await Promise.allSettled([scan(0), scan(1)]);
+    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
+    await expect(scan(0)).resolves.toMatchObject({ checkedIn: true });
+  });
+
+  it('tìm phiên từ OTP không kèm mã phiên và kiểm tra lại sau khi khóa', async () => {
+    const scan = ready(1);
+    prisma.checkinSession.findMany.mockResolvedValue([{ ...checkin, session: {
+      classSection: { enrollments: [{ studentId: '0' }] },
+    } }]);
+    await expect(scan(0, { checkinSessionId: undefined })).resolves.toMatchObject({ checkinSessionId: 'qr' });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
   });
 });

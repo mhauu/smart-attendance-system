@@ -17,11 +17,11 @@ const openSessionSchema = z.object({
 });
 
 const submitCheckinSchema = z.object({
-  checkinSessionId: z.string().optional(),
+  checkinSessionId: z.string().max(128).regex(/^[^\x00]*$/).optional(),
   otp: z.string().min(6, 'Mã OTP gồm 6 chữ số').max(6),
   lat: z.number().min(-90).max(90).nullable().optional(),
   lng: z.number().min(-180).max(180).nullable().optional(),
-  deviceHash: z.string().max(128).optional(),
+  deviceHash: z.string().max(128).regex(/^[^\x00]*$/).optional(),
 });
 
 const resolveViolationSchema = z.object({

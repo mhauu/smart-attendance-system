@@ -1,0 +1,340 @@
+{
+  "timeUnit": "ms",
+  "beforeRateLimitChange": [
+    {
+      "at": "2026-12-16T18:43:12.807Z",
+      "pool": "Starting a postgresql pool with 13 connections in PgBouncer mode."
+    },
+    {
+      "at": "2026-12-16T18:43:16.193Z",
+      "before": 12973747
+    },
+    {
+      "at": "2026-12-16T18:43:57.576Z",
+      "students": 40000,
+      "enrolled": 200000,
+      "bytes": 125318835
+    },
+    {
+      "at": "2026-12-16T18:44:05.251Z",
+      "n": 1,
+      "sameIP": false,
+      "ok": 1,
+      "saved": 1,
+      "flagged": 0,
+      "journal": 1,
+      "sql": 16,
+      "p50": 3121,
+      "p95": 3121,
+      "elapsed": 3121,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:11.915Z",
+      "n": 4,
+      "sameIP": false,
+      "ok": 4,
+      "saved": 4,
+      "flagged": 0,
+      "journal": 4,
+      "sql": 15,
+      "p50": 2966,
+      "p95": 2967,
+      "elapsed": 2967,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:18.712Z",
+      "n": 5,
+      "sameIP": false,
+      "ok": 5,
+      "saved": 5,
+      "flagged": 0,
+      "journal": 5,
+      "sql": 15,
+      "p50": 2967,
+      "p95": 2968,
+      "elapsed": 2968,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:25.405Z",
+      "n": 10,
+      "sameIP": false,
+      "ok": 10,
+      "saved": 10,
+      "flagged": 0,
+      "journal": 10,
+      "sql": 15,
+      "p50": 2987,
+      "p95": 2988,
+      "elapsed": 2988,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:32.135Z",
+      "n": 30,
+      "sameIP": false,
+      "ok": 30,
+      "saved": 30,
+      "flagged": 0,
+      "journal": 30,
+      "sql": 15,
+      "p50": 3022,
+      "p95": 3026,
+      "elapsed": 3027,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:38.982Z",
+      "n": 50,
+      "sameIP": false,
+      "ok": 50,
+      "saved": 50,
+      "flagged": 0,
+      "journal": 50,
+      "sql": 15,
+      "p50": 3023,
+      "p95": 3031,
+      "elapsed": 3032,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:45.770Z",
+      "n": 100,
+      "sameIP": false,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 0,
+      "journal": 100,
+      "sql": 15,
+      "p50": 3067,
+      "p95": 3073,
+      "elapsed": 3074,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:52.636Z",
+      "n": 100,
+      "sameIP": false,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 0,
+      "journal": 100,
+      "sql": 16,
+      "p50": 3167,
+      "p95": 3174,
+      "elapsed": 3175,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:44:59.421Z",
+      "n": 100,
+      "sameIP": false,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 0,
+      "journal": 100,
+      "sql": 15,
+      "p50": 3056,
+      "p95": 3063,
+      "elapsed": 3063,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:45:06.697Z",
+      "n": 100,
+      "sameIP": true,
+      "ok": 91,
+      "saved": 91,
+      "flagged": 90,
+      "journal": 91,
+      "sql": 16,
+      "p50": 3445,
+      "p95": 3451,
+      "elapsed": 3452,
+      "errors": [
+        "TOO_MANY_REQUESTS"
+      ],
+      "reason": "Bạn đang gửi quá nhiều yêu cầu cùng lúc. Vui lòng thử lại sau giây lát."
+    },
+    {
+      "at": "2026-12-16T18:45:06.703Z",
+      "error": {
+        "code": "ERR_ASSERTION",
+        "name": "AssertionError",
+        "detail": ""
+      }
+    },
+    {
+      "at": "2026-12-16T18:45:08.711Z",
+      "removed": true,
+      "bytes": 13227699
+    }
+  ],
+  "final": [
+    {
+      "at": "2026-12-16T18:46:39.780Z",
+      "pool": "Starting a postgresql pool with 13 connections in PgBouncer mode."
+    },
+    {
+      "at": "2026-12-16T18:46:42.382Z",
+      "before": 13178547
+    },
+    {
+      "at": "2026-12-16T18:47:21.810Z",
+      "students": 40000,
+      "enrolled": 200000,
+      "bytes": 125507251
+    },
+    {
+      "at": "2026-12-16T18:47:29.000Z",
+      "n": 1,
+      "sameIP": false,
+      "ok": 1,
+      "saved": 1,
+      "flagged": 0,
+      "journal": 1,
+      "sql": 15,
+      "p50": 2832,
+      "p95": 2832,
+      "elapsed": 2832,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:47:35.264Z",
+      "n": 4,
+      "sameIP": false,
+      "ok": 4,
+      "saved": 4,
+      "flagged": 0,
+      "journal": 4,
+      "sql": 15,
+      "p50": 2737,
+      "p95": 2738,
+      "elapsed": 2738,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:47:41.417Z",
+      "n": 5,
+      "sameIP": false,
+      "ok": 5,
+      "saved": 5,
+      "flagged": 0,
+      "journal": 5,
+      "sql": 15,
+      "p50": 2737,
+      "p95": 2738,
+      "elapsed": 2738,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:47:47.752Z",
+      "n": 10,
+      "sameIP": false,
+      "ok": 10,
+      "saved": 10,
+      "flagged": 0,
+      "journal": 10,
+      "sql": 15,
+      "p50": 2790,
+      "p95": 2791,
+      "elapsed": 2791,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:47:53.988Z",
+      "n": 30,
+      "sameIP": false,
+      "ok": 30,
+      "saved": 30,
+      "flagged": 0,
+      "journal": 30,
+      "sql": 15,
+      "p50": 2809,
+      "p95": 2811,
+      "elapsed": 2812,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:48:00.221Z",
+      "n": 50,
+      "sameIP": false,
+      "ok": 50,
+      "saved": 50,
+      "flagged": 0,
+      "journal": 50,
+      "sql": 15,
+      "p50": 2799,
+      "p95": 2804,
+      "elapsed": 2804,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:48:06.631Z",
+      "n": 100,
+      "sameIP": false,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 0,
+      "journal": 100,
+      "sql": 15,
+      "p50": 2869,
+      "p95": 2876,
+      "elapsed": 2877,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:48:12.913Z",
+      "n": 100,
+      "sameIP": false,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 0,
+      "journal": 100,
+      "sql": 15,
+      "p50": 2856,
+      "p95": 2864,
+      "elapsed": 2864,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:48:19.316Z",
+      "n": 100,
+      "sameIP": false,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 0,
+      "journal": 100,
+      "sql": 15,
+      "p50": 2864,
+      "p95": 2872,
+      "elapsed": 2872,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:48:26.807Z",
+      "n": 100,
+      "sameIP": true,
+      "ok": 100,
+      "saved": 100,
+      "flagged": 99,
+      "journal": 100,
+      "sql": 16,
+      "p50": 3917,
+      "p95": 3927,
+      "elapsed": 3927,
+      "errors": []
+    },
+    {
+      "at": "2026-12-16T18:48:35.291Z",
+      "checks": "duplicate, bad OTP, duplicate IP/device, GPS, restore and reject after close verified"
+    },
+    {
+      "at": "2026-12-16T18:48:37.068Z",
+      "removed": true,
+      "bytes": 13334195
+    }
+  ]
+}

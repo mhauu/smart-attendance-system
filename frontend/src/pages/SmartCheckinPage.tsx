@@ -242,9 +242,14 @@ export const SmartCheckinPage: React.FC = () => {
         lng: gps.lng,
         deviceHash: getOrCreateDeviceId(),
       });
-      setCheckinResult(res.data.data);
+      const result = res.data.data;
+      setCheckinResult(result);
       setOtpInput('');
-      await fetchStudentActive();
+      setActiveSessions(prev => prev.map(session =>
+        session.checkinSessionId === result.checkinSessionId
+          ? { ...session, alreadyCheckedIn: true, myRecord: result, myViolations: result.violations }
+          : session
+      ));
     } catch (err: any) {
       setErrorMsg(err.response?.data?.message || 'Điểm danh thất bại. Vui lòng kiểm tra mã.');
     } finally {
